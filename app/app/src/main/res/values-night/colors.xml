@@ -1,22 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF121316</color>
-    <color name="card">#FF1C1E24</color>
-    <color name="ink">#FFF2F3F7</color>
-    <color name="sub">#FF9CA3AF</color>
-
-    <color name="hair">#FF7E92E0</color>
-    <color name="hairDeep">#FF5D71C4</color>
-    <color name="hairSoft">#267E92E0</color>
-
-    <color name="accent">#FF7E92E0</color>
-
-    <color name="chip">#FF262934</color>
-    <color name="line">#FF2E3240</color>
-
-    <color name="icon_bg">#FF111114</color>
-
-    <color name="good">#FF30D158</color>
-    <color name="meh">#FFFFB340</color>
-    <color name="bad">#FFFF453A</color>
+    <color name="bg">#FF0E1117</color>
+    <color name="ink">#FFECEFF5</color>
+    <color name="accent">#FF7C8BFF</color>
 </resources>

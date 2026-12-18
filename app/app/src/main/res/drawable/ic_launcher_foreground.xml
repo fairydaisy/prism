@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist geometric prism + whale-fin filter silhouette -->
+    <!-- Outer crisp prism diamond-fin frame -->
+    <path
+        android:fillColor="#267C8BFF"
+        android:pathData="M54,26 L80,52 L54,78 L28,52 Z" />
+    <!-- Primary clean geometric fin / filter arc -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,56 C38,41 50,33 65,33 C60,41 59,48 63,55 C67,62 73,65 76,66 C65,71 53,71 44,66 C39,63 36,60 36,56 Z" />
+    <!-- Precision inner lens / distillation slit -->
+    <path
+        android:fillColor="#FF5B6BF5"
+        android:pathData="M48,50 C52,46 58,46 61,51 C57,54 51,54 48,50 Z" />
+    <!-- Subtle tail spark accent -->
+    <path
+        android:fillColor="#FF8BA0FF"
+        android:pathData="M71,36 L75,32 L78,36 L75,40 Z" />
+</vector>
