@@ -1,0 +1,56 @@
+---
+name: android-device-verify
+description: >-
+  Runbook for installing, inspecting, screenshotting, and verifying Jarvis Pocket APKs
+  on a connected Android device via portable ADB under Windows PowerShell 5.1. Use this
+  skill when deploying a build to a physical phone, capturing light/dark screenshots,
+  dumping UI hierarchy, or checking logcat for crashes.
+---
+
+# Android Real-Device Verification (Windows PS 5.1 + Portable ADB)
+
+## Prerequisites
+- Always run ADB commands with `BypassSandbox: true` (USB daemon access) and set workspace temp dirs first:
+  ```powershell
+  $env:TEMP = 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp'
+  $env:TMP = $env:TEMP
+  $adb = 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\toolchain\android-sdk\platform-tools\adb.exe'
+  ```
+- Confirm device connection: `& $adb devices`
+
+## 1. Safe In-Place Install
+- **Never uninstall or wipe app data** (preserves V1 `com.jarvis.pocket` and V2 `com.jarvis.pocket.v2` user keys/history).
+- Install the arm64 debug APK in-place:
+  ```powershell
+  & $adb install -r 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\dist\jarvis-pocket-*-arm64-debug.apk'
+  ```
+
+## 2. Reliable Screenshot Capture (PS 5.1 Safe)
+- **Never** pipe `adb exec-out screencap` in PowerShell 5.1 (corrupts PNG bytes).
+- **Never** `adb pull` directly to `<Artifact Directory>` (fails with `No such file or directory`).
+- Always stage through `/sdcard/` and workspace `tmp\`:
+  ```powershell
+  & $adb shell screencap -p /sdcard/v2_cap.png
+  & $adb pull /sdcard/v2_cap.png 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\v2_cap.png'
+  & $adb shell rm /sdcard/v2_cap.png
+  Copy-Item 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\v2_cap.png' '<Artifact Directory>\v2_cap.png' -Force
+  ```
+- **Visual & privacy verification**: immediately inspect every captured PNG with `read_file` before referencing or embedding it. If the user switched to another app (e.g., WeChat), delete the PNG from both `tmp\` and `<Artifact Directory>` and wait for the user before retrying.
+
+## 3. UI Hierarchy Inspection (PowerShell XML Gotcha)
+- Dump and pull UI XML to `tmp\window_dump.xml`:
+  ```powershell
+  & $adb shell uiautomator dump /sdcard/window_dump.xml
+  & $adb pull /sdcard/window_dump.xml 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\window_dump.xml'
+  ```
+- In PowerShell, hyphenated XML attributes like `content-desc` **must** use `$node.GetAttribute('content-desc')` instead of property syntax.
+
+## 4. Light / Dark Mode & Crash Verification
+1. Switch to Dark Mode: `& $adb shell cmd uimode night yes`
+2. Capture and visually verify key screens (confirm tab selection persists and contrast/truncation look clean).
+3. **Always restore Light Mode when finished**: `& $adb shell cmd uimode night no`
+4. Check for runtime crashes:
+   ```powershell
+   & $adb logcat -d -s AndroidRuntime:E
+   ```
+   Verify zero `AndroidRuntime:E` entries for `com.jarvis.pocket.v2`.
