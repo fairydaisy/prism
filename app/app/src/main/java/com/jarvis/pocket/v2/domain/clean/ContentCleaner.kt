@@ -1,0 +1,176 @@
+package com.jarvis.pocket.v2.domain.clean
+
+/**
+ * 纯 Kotlin 原文清洗与排版器（零 Android 依赖）：
+ * 1. 剥离知乎/小红书/B站/公众号/抖音的点赞、收藏、评论计数、导航壳子、IP 属地、引流尾注；
+ * 2. 合并屏幕抓取/OCR 产生的碎片短行，还原清晰自然段落；
+ * 3. 提供无障碍节点屏幕坐标过滤规则，避免状态栏与底栏按钮混入正文。
+ */
+data class CleanedContent(
+    val cleanText: String,
+    val rawText: String,
+    val removedNoiseCount: Int,
+    val effectiveCharCount: Int
+)
+
+object ContentCleaner {
+
+    private val exactNoiseWords = setOf(
+        "首页", "关注", "已关注", "回关", "粉丝", "推荐", "热榜", "发现", "消息", "我的", "购物",
+        "写回答", "邀请回答", "好问题", "添加评论", "查看全部回答", "查看更多回答", "展开阅读全文",
+        "阅读全文", "查看原文", "打开App", "打开APP", "下载知乎", "打开知乎", "立即打开", "App内打开",
+        "点赞", "赞同", "已赞同", "喜欢", "收藏", "已收藏", "转发", "分享", "评论", "举报", "踩",
+        "不感兴趣", "跳过", "关闭", "返回", "搜索", "全部评论", "按热度", "按时间", "默认排序",
+        "双指缩放", "左右滑动查看更多", "点击放大", "长按保存", "赞赏", "投币", "一键三连", "三连",
+        "发弹幕", "倍速", "选集", "全屏", "在看", "划线", "笔记", "听全文", "朗读"
+    )
+
+    private val regexNoiseLines = listOf(
+        Regex("^(赞同|点赞|赞|喜欢|收藏|评论|转发|分享|浏览|阅读|播放|在看|推荐)\\s*[:：]?\\s*[\\d.,]+[万wWkK+＋]?$"),
+        Regex("^[\\d.,]+\\s*[万wWkK+＋]?\\s*(人赞同|赞同了该回答|赞同|人喜欢|点赞|次播放|播放|浏览|阅读|评论|条评论|收藏|转发|分享|热度)$"),
+        Regex("^[\\d.,]+\\s*[万wWkK+＋]?$"),
+        Regex("^查看全部\\s*\\d+\\s*(个回答|条评论|条回复).*"),
+        Regex("^(编辑于|发布于|修改于)\\s*\\d{2,4}[-/.年].*"),
+        Regex("^IP\\s*属地\\s*[:：]?\\s*\\S+$", RegexOption.IGNORE_CASE),
+        Regex("^作者\\s*[:：]?\\s*\\S{1,20}$"),
+        Regex("^(点击|长按|扫码|关注).*?(公众号|小红书|作者|主页|福利|领券).*"),
+        Regex("^图片[,，\\s].*"),
+        Regex("^【第\\s*\\d+\\s*页】$"),
+        Regex("^\\d{1,2}:\\d{2}\\s*/\\s*\\d{1,2}:\\d{2}$"),
+        Regex("^\\d{1,2}[-/]\\d{1,2}(\\s+\\d{1,2}:\\d{2})?$"),
+        Regex("^—{3,}$|^-{3,}$|^={3,}$")
+    )
+
+    private val inlineMetricTail = Regex(
+        "\\s+(?:赞同|点赞|赞|喜欢|收藏|评论|转发|分享)\\s*[:：]?\\s*[\\d.,]+[万wWkK+＋]?(?=\\s|$)"
+    )
+
+    private val boilerplateShellTokens = listOf(
+        "请登录", "立即登录", "安全验证", "请完成安全验证", "滑动拼图", "点击完成验证",
+        "网络异常", "页面不存在", "内容已被删除", "开启无障碍"
+    )
+
+    /** 屏幕抓取坐标过滤器：跳过顶部 8.5% 状态栏/标题栏与底部 9% 操作条/导航栏。 */
+    fun isWithinReadingBounds(rectTop: Int, rectBottom: Int, screenHeight: Int): Boolean {
+        if (screenHeight <= 0) return true
+        val topCut = (screenHeight * 0.085f).toInt()
+        val bottomCut = (screenHeight * 0.91f).toInt()
+        val centerY = (rectTop + rectBottom) / 2
+        return centerY in topCut..bottomCut
+    }
+
+    fun isLikelyNoiseLine(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        if (t in exactNoiseWords) return true
+        if (t.length <= 2 && t.all { !it.isLetterOrDigit() || it.isDigit() }) return true
+        return regexNoiseLines.any { it.matches(t) }
+    }
+
+    fun isLikelyBoilerplateShell(cleanText: String): Boolean {
+        val compact = cleanText.replace(Regex("\\s+"), "")
+        if (compact.length < 180 && boilerplateShellTokens.count { compact.contains(it) } >= 2) {
+            return true
+        }
+        return false
+    }
+
+    fun clean(rawText: String, sourceHint: String = ""): CleanedContent {
+        val normalized = rawText
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace('\u00A0', ' ')
+
+        val rawLines = normalized.split('\n')
+        val kept = ArrayList<String>(rawLines.size)
+        var removed = 0
+        val seenShort = HashSet<String>()
+
+        for (rawLine in rawLines) {
+            var line = rawLine.replace(Regex("[ \\t]+"), " ").trim()
+            if (line.isEmpty()) {
+                if (kept.isNotEmpty() && kept.last().isNotEmpty()) kept.add("")
+                continue
+            }
+            // 剥离行尾附带的互动计数碎片
+            line = line.replace(inlineMetricTail, "").trim()
+            if (line.isEmpty() || isLikelyNoiseLine(line)) {
+                removed++
+                continue
+            }
+            // 针对特定平台常见引导语
+            if (sourceHint.contains("知乎") && (line == "写下你的评论..." || line == "还没有评论")) {
+                removed++
+                continue
+            }
+            if (sourceHint.contains("小红书") && (line.startsWith("说点什么") || line == "笔记作者")) {
+                removed++
+                continue
+            }
+            // 屏幕连拍/节点重复产生的极短重复UI词去重（长段落不去重）
+            if (line.length <= 18 && !seenShort.add(line)) {
+                removed++
+                continue
+            }
+            kept.add(line)
+        }
+
+        val paragraphs = mergeBrokenLines(kept)
+        val result = paragraphs.joinToString("\n\n").trim()
+        val effective = result.replace(Regex("\\s+"), "").length
+        return CleanedContent(
+            cleanText = result,
+            rawText = rawText.trim(),
+            removedNoiseCount = removed,
+            effectiveCharCount = effective
+        )
+    }
+
+    private fun mergeBrokenLines(lines: List<String>): List<String> {
+        val out = ArrayList<String>()
+        val buf = StringBuilder()
+
+        fun flush() {
+            val s = buf.toString().trim()
+            if (s.isNotEmpty()) out.add(s)
+            buf.setLength(0)
+        }
+
+        for (line in lines) {
+            if (line.isEmpty()) {
+                flush()
+                continue
+            }
+            if (isHeadingOrListItem(line)) {
+                flush()
+                out.add(line)
+                continue
+            }
+            if (buf.isEmpty()) {
+                buf.append(line)
+            } else {
+                val prev = buf.toString()
+                val lastChar = prev.lastOrNull()
+                val endsSentence = lastChar != null && lastChar in charArrayOf('。', '！', '？', '.', '!', '?', '：', ':', '」', '”')
+                if (endsSentence && prev.length >= 24) {
+                    flush()
+                    buf.append(line)
+                } else {
+                    val joiner = if (isAsciiJoin(prev.last(), line.first())) " " else ""
+                    buf.append(joiner).append(line)
+                }
+            }
+        }
+        flush()
+        return out
+    }
+
+    private fun isHeadingOrListItem(line: String): Boolean {
+        if (line.startsWith("#") || line.startsWith("【")) return true
+        if (Regex("^([0-9一二三四五六七八九十]+[\\.、\\)]|[-•*])\\s*\\S+").matches(line)) return true
+        return false
+    }
+
+    private fun isAsciiJoin(a: Char, b: Char): Boolean =
+        a.code in 33..126 && b.code in 33..126
+}

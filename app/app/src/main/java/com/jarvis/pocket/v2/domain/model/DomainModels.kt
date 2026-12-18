@@ -1,0 +1,193 @@
+package com.jarvis.pocket.v2.domain.model
+
+import com.jarvis.pocket.v2.domain.scoring.TierTone
+import org.json.JSONObject
+
+data class ModelPreset(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val model: String
+) {
+    val isReady: Boolean
+        get() = baseUrl.isNotBlank() && (apiKey.isNotBlank() || baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost") || baseUrl.contains("192.168."))
+}
+
+enum class VisionProviderKind(val label: String, val badge: String) {
+    DEEPSEEK_REUSE("DeepSeek 原生看图", "复用主 Key · deepseek-flash"),
+    ZHIPU_FREE("智谱免费看图", "免费 · glm-4v-flash"),
+    SILICONFLOW("硅基流动视觉", "Qwen2.5-VL"),
+    CUSTOM("自定义 OpenAI 视觉", "兼容 /chat/completions"),
+    OCR_ONLY("仅本地离线 OCR", "零网络 · ML Kit")
+}
+
+data class VisionConfig(
+    val kind: VisionProviderKind = VisionProviderKind.OCR_ONLY,
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = ""
+)
+
+data class EffectiveVisionEndpoint(
+    val baseUrl: String,
+    val apiKey: String,
+    val model: String
+)
+
+enum class OrbAppearance(val label: String) {
+    MINIMAL_ORB("极简悬浮球"),
+    FISH_MASCOT("大肥鱼皮肤")
+}
+
+enum class NoteSyncMode(val label: String) {
+    NONE("未配置"),
+    OBSIDIAN("Obsidian"),
+    FLOMO("Flomo"),
+    WEBHOOK("Webhook")
+}
+
+data class NoteSyncConfig(
+    val mode: NoteSyncMode = NoteSyncMode.NONE,
+    val obsidianVault: String = "",
+    val obsidianFolder: String = "大肥鱼",
+    val flomoUrl: String = "",
+    val webhookUrl: String = "",
+    val webhookToken: String = "",
+    val autoHigh: Boolean = false
+) {
+    val isReady: Boolean
+        get() = when (mode) {
+            NoteSyncMode.NONE -> false
+            NoteSyncMode.OBSIDIAN -> obsidianVault.isNotBlank()
+            NoteSyncMode.FLOMO -> flomoUrl.startsWith("http")
+            NoteSyncMode.WEBHOOK -> webhookUrl.startsWith("http")
+        }
+}
+
+data class Skill(
+    val id: String,
+    val name: String,
+    val desc: String = "",
+    val enabled: Boolean = false,
+    val maxChars: Int = 12000,
+    val systemPrompt: String,
+    val userTemplate: String = "来源：{{app}}\n标题：{{title}}\n正文：\n{{text}}",
+    val model: String = "",
+    val maxTokens: Int = 1800,
+    val temperature: Double = 0.2,
+    val allowScoring: Boolean = true
+)
+
+data class ArchiveItem(
+    val id: Long,
+    val appName: String,
+    val title: String,
+    val url: String,
+    val canonicalUrl: String,
+    val cleanText: String,
+    val rawText: String,
+    val formattedText: String = "",
+    val contentHash: String,
+    val source: String,
+    val mediaPaths: List<String> = emptyList(),
+    val author: String = "",
+    val fav: Boolean = false,
+    val createdAt: Long = 0L,
+    val latestOneLine: String = "",
+    val latestTotal: Int = -1,
+    val latestGrade: String = "",
+    val latestTone: TierTone? = null,
+    val latestFlags: List<String> = emptyList()
+)
+
+data class AnalysisRecord(
+    val id: Long,
+    val itemId: Long,
+    val skillId: String,
+    val rubricId: String,
+    val total: Int,
+    val grade: String,
+    val tierTone: TierTone,
+    val dimensionScores: Map<String, Int>,
+    val flags: List<String>,
+    val card: JSONObject,
+    val model: String,
+    val createdAt: Long
+)
+
+data class DuplicateHit(
+    val itemId: Long,
+    val createdAt: Long,
+    val agoMs: Long,
+    val title: String,
+    val summary: String,
+    val matchedByUrl: Boolean
+)
+
+data class RadarRow(
+    val key: String,
+    val appName: String,
+    val count: Int,
+    val scoredCount: Int,
+    val avgScore: Int,
+    val excellentCount: Int,
+    val lowCount: Int,
+    val topFlag: String
+)
+
+data class AnalyzeResult(
+    val itemId: Long,
+    val skillId: String,
+    val skillName: String,
+    val oneLine: String,
+    val total: Int,
+    val grade: String,
+    val tierTone: TierTone,
+    val flags: List<String>,
+    val card: JSONObject,
+    val isLocalFallback: Boolean,
+    val error: String? = null,
+    val reusedFromDedupe: Boolean = false,
+    val duplicateHit: DuplicateHit? = null
+)
+
+object JsonExtractor {
+    fun extract(raw: String): JSONObject? {
+        var s = raw.trim()
+        if (s.startsWith("```")) {
+            s = s.removePrefix("```json").removePrefix("```").trim()
+            if (s.endsWith("```")) s = s.dropLast(3).trim()
+        }
+        val start = s.indexOf('{')
+        val end = s.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        var depth = 0
+        var inStr = false
+        var esc = false
+        for (i in start until s.length) {
+            val ch = s[i]
+            if (inStr) {
+                if (esc) esc = false
+                else if (ch == '\\') esc = true
+                else if (ch == '"') inStr = false
+            } else {
+                when (ch) {
+                    '"' -> inStr = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            return try {
+                                JSONObject(s.substring(start, i + 1))
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+}
