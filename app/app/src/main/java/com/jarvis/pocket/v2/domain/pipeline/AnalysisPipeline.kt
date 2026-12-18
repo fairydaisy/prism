@@ -127,6 +127,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         mediaPaths: List<String> = emptyList(),
         attachItemId: Long? = null,
         skipDedupe: Boolean = false,
+        preferVision: Boolean = false,
         onDuplicate: ((DuplicateHit) -> Boolean)? = null,
         cancelToken: CancelToken? = null
     ): AnalyzeResult {
@@ -134,40 +135,42 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         val skill = pickSkill(skillId)
         val preset = ports.currentPreset()
 
-        // 纯图片入口：优先用多模态看图模型直接理解（DeepSeek deepseek-flash / 智谱 glm-4v-flash / 硅基流动），
-        // 没配看图或看图异常时再回退到本地离线 OCR + 清洗管线
-        if (rawText.isBlank() && mediaPaths.isNotEmpty()) {
+        // 图片/图文连拍入口：未带文本或显式 preferVision 时优先调多模态看图模型，失败则无缝回退到已有正文或本地 OCR
+        if ((rawText.isBlank() || preferVision) && mediaPaths.isNotEmpty()) {
             val vision = ports.effectiveVision()
             if (vision != null && skill != null) {
                 val visionRes = tryAnalyzeWithVision(
-                    appName, title, url, source, skill, vision, mediaPaths, attachItemId, cancelToken
+                    appName, title, url, source, skill, vision, mediaPaths, rawText, attachItemId, cancelToken
                 )
                 if (visionRes != null) return visionRes
-                ports.log("看图模型未返回有效结构，自动降级至本地 OCR")
+                ports.log("看图模型不可用或未返回有效结构，自动降级至文本/OCR 管线")
             }
-            val ocrRaw = ports.ocrImages(mediaPaths)
-            if (ocrRaw.isBlank()) {
-                val id = attachItemId ?: saveUnanalyzedItem(appName, title, url, "", "", source, mediaPaths, "")
-                val useSkill = skill
-                val msg = if (vision == null) "图片文字过少，建议在设置中开启「DeepSeek 原生看图」或免费「智谱看图」"
-                else "图片识别未读出有效内容，可在卡片页重试"
-                val card = simpleCard(msg)
-                ports.saveAnalysis(id, useSkill?.id ?: "none", "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
-                return AnalyzeResult(id, useSkill?.id ?: "none", useSkill?.name ?: "默认", msg, -1, "未分析", TierTone.NEUTRAL, emptyList(), card, true)
+            if (rawText.isBlank()) {
+                val ocrRaw = ports.ocrImages(mediaPaths)
+                if (ocrRaw.isBlank()) {
+                    val id = attachItemId ?: saveUnanalyzedItem(appName, title, url, "", "", source, mediaPaths, "")
+                    val useSkill = skill
+                    val msg = if (vision == null) "图片文字过少，建议在设置中开启「DeepSeek 原生看图」或免费「智谱看图」"
+                    else "图片识别未读出有效内容，可在卡片页重试"
+                    val card = simpleCard(msg)
+                    ports.saveAnalysis(id, useSkill?.id ?: "none", "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
+                    return AnalyzeResult(id, useSkill?.id ?: "none", useSkill?.name ?: "默认", msg, -1, "未分析", TierTone.NEUTRAL, emptyList(), card, true)
+                }
+                return analyze(
+                    appName = appName,
+                    title = title,
+                    url = url,
+                    rawText = ocrRaw,
+                    source = source,
+                    skillId = skillId,
+                    mediaPaths = mediaPaths,
+                    attachItemId = attachItemId,
+                    skipDedupe = skipDedupe,
+                    preferVision = false,
+                    onDuplicate = onDuplicate,
+                    cancelToken = cancelToken
+                )
             }
-            return analyze(
-                appName = appName,
-                title = title,
-                url = url,
-                rawText = ocrRaw,
-                source = source,
-                skillId = skillId,
-                mediaPaths = mediaPaths,
-                attachItemId = attachItemId,
-                skipDedupe = skipDedupe,
-                onDuplicate = onDuplicate,
-                cancelToken = cancelToken
-            )
         }
 
         val effectiveUrl = url.trim().ifBlank { Sources.extractFirstUrl(rawText) }
@@ -358,6 +361,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         skill: Skill,
         vision: EffectiveVisionEndpoint,
         mediaPaths: List<String>,
+        fallbackRawText: String,
         attachItemId: Long?,
         cancelToken: CancelToken?
     ): AnalyzeResult? {
@@ -381,13 +385,15 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                 cancelToken = cancelToken
             )
             val card = JsonExtractor.extract(rawResp) ?: return null
-            val extracted = ContentCleaner.clean(card.optString("extractedText")).cleanText
+            val fromVision = ContentCleaner.clean(card.optString("extractedText"), appName).cleanText
             card.remove("extractedText")
-            val finalTitle = title.ifBlank { inferTitle(extracted).ifBlank { "图片内容" } }
-            val hash = if (extracted.isNotBlank()) DedupeEngine.fingerprint(extracted) else ""
+            val cleanFallback = if (fallbackRawText.isNotBlank()) ContentCleaner.clean(fallbackRawText, appName).cleanText else ""
+            val cleanFinal = fromVision.ifBlank { cleanFallback }
+            val rawFinal = fallbackRawText.ifBlank { fromVision }
+            val finalTitle = title.ifBlank { inferTitle(cleanFinal).ifBlank { "图片内容" } }
             val itemId = attachItemId ?: saveUnanalyzedItem(
                 appName.ifBlank { "图片" }, finalTitle, url, DedupeEngine.canonicalUrl(url),
-                extracted, extracted, mediaPaths, ""
+                cleanFinal, rawFinal, mediaPaths, ""
             )
             finalizeModelCard(itemId, skill, rubric, card, vision.model, attachItemId == null)
         } catch (e: LlmError) {

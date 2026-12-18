@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jarvis.pocket.v2.domain.scoring.TierTone
@@ -99,19 +100,21 @@ fun SettingRow(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             color = c.textPrimary,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1
         )
         if (value.isNotBlank()) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (accentValue) c.accent else c.textMuted,
+                textAlign = TextAlign.End,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
         Spacer(Modifier.width(4.dp))
         Icon(

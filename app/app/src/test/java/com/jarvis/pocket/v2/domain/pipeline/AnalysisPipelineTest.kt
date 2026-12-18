@@ -150,4 +150,24 @@ class AnalysisPipelineTest {
         assertTrue(res.isSuccess)
         assertEquals("这是整理后的完整自然段文本。", ports.findItem(id)?.formattedText)
     }
+
+    @Test
+    fun preferVisionUsesVisionEvenWhenOcrTextExistsAndFallsBackOnError() {
+        val ports = FakePorts(
+            visionEndpoint = EffectiveVisionEndpoint("https://api.deepseek.com/v1", "sk-ds", "deepseek-flash")
+        )
+        val pipe = AnalysisPipeline(ports)
+        val ocrSample = "这是一段带了少量识别错字的 OCR 文本，用来模拟小红书连拍抓屏的本地识别输出。".repeat(2)
+        val res1 = pipe.analyze("小红书", "", "", ocrSample, "a11y", mediaPaths = listOf("/tmp/xhs1.jpg"), preferVision = true)
+        assertEquals(1, ports.visionCalls)
+        assertEquals(0, ports.chatCalls)
+        assertEquals("看图解析成功", res1.oneLine)
+
+        // 若看图接口异常或不支持，应自动退回已有 ocrSample 走文本分析
+        ports.visionResponse = "HTTP 404 model not found"
+        val res2 = pipe.analyze("小红书", "", "", ocrSample, "a11y", mediaPaths = listOf("/tmp/xhs2.jpg"), preferVision = true)
+        assertEquals(2, ports.visionCalls)
+        assertEquals(1, ports.chatCalls)
+        assertEquals("总结到位", res2.oneLine)
+    }
 }

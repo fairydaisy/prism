@@ -368,7 +368,10 @@ class FloatingOrbService : Service() {
             }
             handler.post { setStatus("分析中…") }
             val res = runCatching {
-                PipelineHost.analyze(this, app, "", "", cleanText, "a11y", mediaPaths = shots)
+                PipelineHost.analyze(
+                    this, app, "", "", cleanText, "a11y",
+                    mediaPaths = shots, preferVision = shots.isNotEmpty()
+                )
             }.getOrNull()
             handler.post {
                 busy = false

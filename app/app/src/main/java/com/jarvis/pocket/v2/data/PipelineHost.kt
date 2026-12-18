@@ -115,10 +115,11 @@ object PipelineHost {
         skillId: String? = null,
         mediaPaths: List<String> = emptyList(),
         skipDedupe: Boolean = false,
+        preferVision: Boolean = false,
         onDuplicate: ((DuplicateHit) -> Boolean)? = null,
         cancelToken: CancelToken? = null
     ): AnalyzeResult = create(ctx).analyze(
-        appName, title, url, rawText, source, skillId, mediaPaths, null, skipDedupe, onDuplicate, cancelToken
+        appName, title, url, rawText, source, skillId, mediaPaths, null, skipDedupe, preferVision, onDuplicate, cancelToken
     )
 
     fun importV1Json(ctx: Context, rawJson: String): Result<String> {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -47,7 +48,7 @@ fun AppShell(
     val ui by vm.ui.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var route by remember { mutableStateOf<ActiveRoute>(ActiveRoute.MainTabs) }
 
     LaunchedEffect(deepLinkItemId) {

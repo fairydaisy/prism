@@ -209,7 +209,10 @@ class ReadAccessibilityService : AccessibilityService() {
             val (text, shots) = captureCurrentPage()
             if (text.length < 80 && shots.isEmpty()) return@execute
             val app = nameOf(pkg)
-            val res = PipelineHost.analyze(this, app, "", "", text, "a11y", mediaPaths = shots)
+            val res = PipelineHost.analyze(
+                this, app, "", "", text, "a11y",
+                mediaPaths = shots, preferVision = shots.isNotEmpty()
+            )
             FloatingOrbService.notifyResult(this, res)
             Notifier.showResult(this, res, app)
         }
