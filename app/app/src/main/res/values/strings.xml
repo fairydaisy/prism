@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">大肥鱼</string>
+    <string name="feed_title">认知档案</string>
+    <string name="feed_sub">把读到的东西丢给我，我替你先嚼一遍</string>
+    <string name="btn_feed">喂一条</string>
+    <string name="btn_wake">醒醒</string>
+    <string name="btn_settings">设置</string>
+    <string name="empty">还没有内容。\n去小红书/知乎点「分享 → 大肥鱼」试试。</string>
+    <string name="a11y_desc">大肥鱼只在你点桌宠、或点「读当前这页」时读一次屏幕上的文字，用来给小红书、知乎里的内容打分。不截图、不后台常驻偷看，读到的内容只存在手机本地的档案里。</string>
+</resources>

@@ -1,0 +1,20 @@
+# Secrets & release signing — NEVER commit
+tools/release.keystore
+tools/keystore.properties
+toolchain/parse-cookies.json
+*.jks
+*.keystore
+local.properties
+
+# Local portable toolchain & caches
+toolchain/
+.gradle/
+.android/
+dist/
+tmp/
+app/.gradle/
+app/.kotlin/
+app/app/build/
+app/build/
+*.iml
+.idea/

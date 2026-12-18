@@ -1,0 +1,38 @@
+[
+  {
+    "id": "audit_paper",
+    "name": "论文质检",
+    "emoji": "📄",
+    "desc": "拆研究问题、样本/对照、因果与相关混淆、统计显著性与局限性",
+    "tags": ["学术", "科研", "论文"],
+    "author": "Jarvis Pocket",
+    "file": "skills/audit_paper.skill"
+  },
+  {
+    "id": "audit_contract",
+    "name": "合同与租房防坑",
+    "emoji": "📑",
+    "desc": "标出不对等条款、隐性费用、自动续费与违约金陷阱",
+    "tags": ["合同", "租房", "消费"],
+    "author": "Jarvis Pocket",
+    "file": "skills/audit_contract.skill"
+  },
+  {
+    "id": "decode_workplace",
+    "name": "职场黑话翻译",
+    "emoji": "💼",
+    "desc": "把老板画饼/对齐/赋能翻成大白话，标出真实权责与潜台词",
+    "tags": ["职场", "沟通", "避坑"],
+    "author": "Jarvis Pocket",
+    "file": "skills/decode_workplace.skill"
+  },
+  {
+    "id": "audit_finance",
+    "name": "财报与理财排雷",
+    "emoji": "💰",
+    "desc": "核对收益前提、风险披露、费用结构与流动性陷阱",
+    "tags": ["理财", "财报", "金融"],
+    "author": "Jarvis Pocket",
+    "file": "skills/audit_finance.skill"
+  }
+]

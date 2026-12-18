@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小红书式浅灰底 + 白卡片；品牌色仍是下面的大肥鱼蓝，不换红 -->
+    <color name="bg">#FFF6F7F9</color>
+    <color name="card">#FFFFFFFF</color>
+    <color name="ink">#FF1C1C1E</color>
+    <color name="sub">#FF8A8A8E</color>
+
+    <!-- 大肥鱼的头发色：所有按钮、标题、分数、状态行都用它 -->
+    <color name="hair">#FF5060A0</color>
+    <color name="hairDeep">#FF3A4678</color>
+    <color name="hairSoft">#1A5060A0</color>
+
+    <!-- 历史名字保留，值跟随头发色，避免旧布局引用失效 -->
+    <color name="accent">#FF5060A0</color>
+
+    <color name="chip">#FFEFF0F6</color>
+    <color name="line">#FFE5E5EA</color>
+
+    <!-- 桌面图标底色：纯黑（自适应图标背景用同值） -->
+    <color name="icon_bg">#FF111114</color>
+
+    <!-- 语义色只用于分数/红旗，不参与主题 -->
+    <color name="good">#FF34C759</color>
+    <color name="meh">#FFFF9F0A</color>
+    <color name="bad">#FFFF3B30</color>
+</resources>
