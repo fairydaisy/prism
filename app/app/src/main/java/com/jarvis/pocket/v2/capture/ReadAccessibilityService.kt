@@ -1,9 +1,330 @@
 package com.jarvis.pocket.v2.capture
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.jarvis.pocket.v2.data.PipelineHost
+import com.jarvis.pocket.v2.data.SettingsStore
+import com.jarvis.pocket.v2.domain.capture.PrivacyRules
+import com.jarvis.pocket.v2.domain.clean.ContentCleaner
+import com.jarvis.pocket.v2.util.Logx
+import com.jarvis.pocket.v2.util.Notifier
+import com.jarvis.pocket.v2.util.OcrEngine
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * V2 无障碍读屏服务：
+ * - 微信仅限公众号文章页（绝不读取聊天界面与输入框）
+ * - 使用屏幕坐标边界过滤顶栏/底栏 + ContentCleaner 剔除点赞/收藏/评论区杂音
+ * - 连拍及时回收 Bitmap 并做去重合并
+ */
 class ReadAccessibilityService : AccessibilityService() {
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+    companion object {
+        @Volatile
+        private var self: ReadAccessibilityService? = null
+
+        val alive: Boolean get() = self != null
+
+        @Volatile
+        var lastPkg: String = ""
+            private set
+
+        @Volatile
+        var lastClass: String = ""
+            private set
+
+        private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "jarvis-v2-autoread").apply { isDaemon = true }
+        }
+
+        private val WATCH = linkedMapOf(
+            "com.xingin.xhs" to "小红书",
+            "com.zhihu.android" to "知乎",
+            "com.tencent.weibo" to "微博",
+            "com.sina.weibo" to "微博",
+            "tv.danmaku.bili" to "B站",
+            PrivacyRules.WECHAT_PKG to "公众号",
+            "com.ss.android.ugc.aweme" to "抖音",
+            "com.twitter.android" to "X",
+            "com.google.android.youtube" to "YouTube"
+        )
+
+        private val IMAGE_APPS = setOf("com.xingin.xhs", "com.ss.android.ugc.aweme", "tv.danmaku.bili", "com.sina.weibo")
+        private const val PAGES = 5
+        private const val PAGE_GAP_MS = 850L
+
+        fun isWatch(pkg: String): Boolean = WATCH.containsKey(pkg)
+        fun nameOf(pkg: String): String = WATCH[pkg].orEmpty()
+
+        fun isEnabled(ctx: Context): Boolean {
+            val flat = Settings.Secure.getString(
+                ctx.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val me = ComponentName(ctx, ReadAccessibilityService::class.java).flattenToString()
+            return flat.split(':').any { it.equals(me, ignoreCase = true) }
+        }
+
+        fun autoToggle(ctx: Context, on: Boolean) {
+            runCatching {
+                val cr = ctx.contentResolver
+                val me = ComponentName(ctx, ReadAccessibilityService::class.java).flattenToString()
+                val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                val list = (Settings.Secure.getString(cr, key) ?: "")
+                    .split(':').filter { it.isNotBlank() }.toMutableList()
+                if (on) {
+                    if (!list.contains(me)) list.add(me)
+                } else {
+                    list.removeAll { it == me }
+                }
+                Settings.Secure.putString(cr, key, list.joinToString(":"))
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, if (list.isNotEmpty()) 1 else 0)
+            }
+        }
+
+        fun openSettings(ctx: Context) {
+            runCatching {
+                ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+
+        fun isWeChatSafeToRead(): Boolean {
+            val s = self ?: return false
+            if (lastPkg != PrivacyRules.WECHAT_PKG) return true
+            if (PrivacyRules.isWeChatBlockedClass(lastClass)) return false
+            val root = runCatching { s.rootInActiveWindow }.getOrNull()
+            if (root != null && s.pkgOf(root) == PrivacyRules.WECHAT_PKG) {
+                if (s.hasWeChatChatUi(root)) return false
+                if (s.hasWebViewNode(root)) return true
+            }
+            return PrivacyRules.isWeChatArticleClass(lastClass)
+        }
+
+        /** 返回 Pair(清洗后的干净正文, 截屏文件路径列表) */
+        fun captureCurrentPage(
+            onProgress: ((step: Int, total: Int) -> Unit)? = null,
+            stopBurst: AtomicBoolean? = null
+        ): Pair<String, List<String>> {
+            val s = self ?: return "" to emptyList()
+            if (!isWatch(lastPkg)) return "" to emptyList()
+            if (lastPkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return "" to emptyList()
+
+            val rawTree = runCatching { s.readScreenTree() }.getOrDefault("")
+            val appHint = nameOf(lastPkg)
+            val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
+
+            val isImageApp = IMAGE_APPS.contains(lastPkg)
+            if (cleanedTree.length >= 220 && !isImageApp) {
+                return cleanedTree to emptyList()
+            }
+
+            val ctx = s.applicationContext
+            val pages = if (isImageApp) PAGES else 1
+            val shotFiles = ArrayList<File>()
+            val ocrParts = ArrayList<String>()
+            var lastNorm = ""
+
+            for (i in 0 until pages) {
+                if (i > 0 && stopBurst?.get() == true) break
+                if (i > 0) {
+                    var waited = 0L
+                    while (waited < PAGE_GAP_MS) {
+                        if (stopBurst?.get() == true) break
+                        runCatching { Thread.sleep(150) }
+                        waited += 150
+                    }
+                    if (stopBurst?.get() == true) break
+                }
+                if (pages > 1) onProgress?.invoke(i + 1, pages)
+                val bmp = ScreenCapture.grab(s, force = i > 0) ?: continue
+                val file = try {
+                    ScreenCapture.saveJpeg(ctx, bmp)
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                } ?: continue
+                shotFiles.add(file)
+
+                val ocrText = OcrEngine.recognizeSingle(ctx, file)
+                val cleanedOcr = ContentCleaner.clean(ocrText, appHint).cleanText
+                if (cleanedOcr.length < 15) continue
+                val norm = cleanedOcr.replace(Regex("\\s+"), "")
+                if (lastNorm.isNotEmpty() && PrivacyRules.isNearlySame(lastNorm, norm)) continue
+                lastNorm = norm
+                ocrParts.add(cleanedOcr)
+            }
+
+            val combinedOcr = ocrParts.joinToString("\n\n").trim()
+            val merged = when {
+                cleanedTree.isNotBlank() && combinedOcr.length > cleanedTree.length ->
+                    "$cleanedTree\n\n$combinedOcr".trim()
+                combinedOcr.isNotBlank() -> combinedOcr
+                else -> cleanedTree
+            }
+            return merged to shotFiles.map { it.absolutePath }
+        }
+    }
+
+    private var lastAutoAt = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        self = this
+        Logx.i("Accessibility service connected")
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val pkg = event?.packageName?.toString() ?: return
+        if (pkg == applicationContext.packageName || pkg.startsWith("com.android.systemui")) return
+        val cls = event.className?.toString().orEmpty()
+        if (pkg != lastPkg) {
+            lastPkg = pkg
+            lastClass = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) cls else ""
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && cls.isNotBlank()) {
+            if (cls.contains('.') && !cls.startsWith("android.widget.") && !cls.startsWith("android.view.")) {
+                lastClass = cls
+            }
+        }
+
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (!isWatch(pkg)) return
+        if (pkg == PrivacyRules.WECHAT_PKG && !PrivacyRules.isWeChatArticleClass(lastClass)) return
+        if (!SettingsStore.isAutoReadEnabled(this)) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastAutoAt < 60_000L) return
+        lastAutoAt = now
+
+        bgExecutor.execute {
+            runCatching { Thread.sleep(1200) }
+            if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
+            val (text, shots) = captureCurrentPage()
+            if (text.length < 80 && shots.isEmpty()) return@execute
+            val app = nameOf(pkg)
+            val res = PipelineHost.analyze(this, app, "", "", text, "a11y", mediaPaths = shots)
+            FloatingOrbService.notifyResult(this, res)
+            Notifier.showResult(this, res, app)
+        }
+    }
+
     override fun onInterrupt() {}
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        self = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        self = null
+        super.onDestroy()
+    }
+
+    private fun pkgOf(node: AccessibilityNodeInfo): String =
+        runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
+
+    private fun readScreenTree(): String {
+        val seen = LinkedHashSet<String>()
+        val budget = 4000
+        val screenHeight = resources.displayMetrics.heightPixels
+
+        runCatching {
+            val apps = windows?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.sortedByDescending { it.layer }
+                ?: emptyList()
+            for (w in apps) {
+                val root = runCatching { w.root }.getOrNull() ?: continue
+                if (!isWatch(pkgOf(root))) continue
+                walk(root, seen, budget, screenHeight)
+            }
+        }
+        if (seen.isEmpty()) {
+            val root = rootInActiveWindow
+            if (root != null && isWatch(pkgOf(root))) walk(root, seen, budget, screenHeight)
+        }
+        return seen.joinToString("\n").take(14000)
+    }
+
+    private fun walk(node: AccessibilityNodeInfo?, out: MutableSet<String>, budget: Int, screenH: Int) {
+        if (node == null) return
+        var count = 0
+        val rect = Rect()
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(node)
+        while (stack.isNotEmpty() && count < budget) {
+            val n = stack.removeLast()
+            count++
+            val skip = sensitiveNode(n)
+            if (!skip) {
+                n.getBoundsInScreen(rect)
+                val inBounds = ContentCleaner.isWithinReadingBounds(rect.top, rect.bottom, screenH)
+                if (inBounds) {
+                    val t = n.text?.toString()?.trim().orEmpty()
+                    if (t.length >= 2 && !t.startsWith("http") && !PrivacyRules.isSensitiveText(t) && !ContentCleaner.isLikelyNoiseLine(t)) {
+                        out.add(t)
+                    }
+                    val d = n.contentDescription?.toString()?.trim().orEmpty()
+                    if (d.length >= 4 && d != t && !PrivacyRules.isSensitiveText(d) && !ContentCleaner.isLikelyNoiseLine(d)) {
+                        out.add(d)
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addFirst(it) }
+            }
+        }
+    }
+
+    private fun sensitiveNode(n: AccessibilityNodeInfo): Boolean {
+        return try {
+            if (n.isPassword) return true
+            val cls = n.className?.toString().orEmpty()
+            if (cls.contains("EditText") || cls.contains("AutoCompleteTextView") || cls.contains("Button")) return true
+            PrivacyRules.isSensitiveViewId(n.viewIdResourceName.orEmpty())
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasWeChatChatUi(root: AccessibilityNodeInfo): Boolean {
+        var count = 0
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        while (stack.isNotEmpty() && count < 400) {
+            val n = stack.removeLast()
+            count++
+            val t = n.text?.toString()?.trim().orEmpty()
+            val d = n.contentDescription?.toString()?.trim().orEmpty()
+            if (t in PrivacyRules.WECHAT_CHAT_MARKERS || d in PrivacyRules.WECHAT_CHAT_MARKERS) return true
+            for (i in 0 until n.childCount) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addFirst(it) }
+            }
+        }
+        return false
+    }
+
+    private fun hasWebViewNode(root: AccessibilityNodeInfo): Boolean {
+        var count = 0
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        while (stack.isNotEmpty() && count < 400) {
+            val n = stack.removeLast()
+            count++
+            val cls = n.className?.toString().orEmpty()
+            if (cls.contains("WebView", true) || cls.contains("XWeb", true) || cls.contains("XWalk", true)) {
+                return true
+            }
+            for (i in 0 until n.childCount) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addFirst(it) }
+            }
+        }
+        return false
+    }
 }

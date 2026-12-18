@@ -1,33 +1,58 @@
 package com.jarvis.pocket.v2.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import com.jarvis.pocket.v2.ui.theme.JarvisTheme
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import com.jarvis.pocket.v2.capture.FloatingOrbService
+import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.ui.theme.JarvisV2Theme
+import com.jarvis.pocket.v2.util.Notifier
 
 class MainActivity : ComponentActivity() {
+
+    private val vm: AppViewModel by viewModels()
+    private var deepLinkItemId by mutableLongStateOf(-1L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        deepLinkItemId = intent?.getLongExtra(Notifier.EXTRA_ITEM_ID, -1L) ?: -1L
+        if (FloatingOrbService.canOverlay(this) && !SettingsStore.isOrbDismissed(this)) {
+            startService(Intent(this, FloatingOrbService::class.java))
+        }
         setContent {
             JarvisV2Theme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = JarvisTheme.colors.canvas
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Jarvis Pocket V2", color = JarvisTheme.colors.textPrimary)
-                    }
-                }
+                AppShell(
+                    vm = vm,
+                    deepLinkItemId = deepLinkItemId,
+                    onConsumedDeepLink = { deepLinkItemId = -1L }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val id = intent.getLongExtra(Notifier.EXTRA_ITEM_ID, -1L)
+        if (id > 0L) deepLinkItemId = id
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (FloatingOrbService.instance == null &&
+            FloatingOrbService.canOverlay(this) &&
+            !SettingsStore.isOrbDismissed(this)
+        ) {
+            startService(Intent(this, FloatingOrbService::class.java))
+        }
+        vm.refreshRuntimeStatus()
+        vm.reloadAll()
     }
 }
