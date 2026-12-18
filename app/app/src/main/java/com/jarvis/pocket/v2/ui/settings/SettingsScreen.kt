@@ -1,0 +1,567 @@
+package com.jarvis.pocket.v2.ui.settings
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ControlCamera
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NoteAlt
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.jarvis.pocket.v2.capture.FloatingOrbService
+import com.jarvis.pocket.v2.capture.ReadAccessibilityService
+import com.jarvis.pocket.v2.domain.model.ModelPreset
+import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
+import com.jarvis.pocket.v2.domain.model.NoteSyncMode
+import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.VisionConfig
+import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.vision.VisionPresets
+import com.jarvis.pocket.v2.ui.AppUiState
+import com.jarvis.pocket.v2.ui.AppViewModel
+import com.jarvis.pocket.v2.ui.components.HairlineDivider
+import com.jarvis.pocket.v2.ui.components.SectionLabel
+import com.jarvis.pocket.v2.ui.components.SettingRow
+import com.jarvis.pocket.v2.ui.components.StatusDotBar
+import com.jarvis.pocket.v2.ui.components.SurfaceCard
+import com.jarvis.pocket.v2.ui.theme.JarvisTheme
+import com.jarvis.pocket.v2.util.Logx
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(
+    ui: AppUiState,
+    vm: AppViewModel
+) {
+    val c = JarvisTheme.colors
+    val ctx = LocalContext.current
+
+    var showModelsDialog by remember { mutableStateOf(false) }
+    var editingPreset by remember { mutableStateOf<ModelPreset?>(null) }
+    var showVisionDialog by remember { mutableStateOf(false) }
+    var showOrbStyleDialog by remember { mutableStateOf(false) }
+    var showCookieDialog by remember { mutableStateOf(false) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var showLogsDialog by remember { mutableStateOf(false) }
+    var askExportSecrets by remember { mutableStateOf(false) }
+    var pendingSecrets by remember { mutableStateOf(false) }
+
+    val importV1Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importV1Config(uri)
+    }
+    val exportConfigLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) vm.exportConfigTo(uri, pendingSecrets)
+    }
+    val exportMdLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) vm.exportMarkdownTo(uri)
+    }
+
+    val curPreset = ui.currentPreset
+    val modelValue = when {
+        curPreset == null || !curPreset.isReady -> "未配置"
+        else -> "${curPreset.name} · ${curPreset.model}"
+    }
+    val visionValue = when (ui.visionConfig.kind) {
+        VisionProviderKind.DEEPSEEK_REUSE -> "DeepSeek · deepseek-flash"
+        VisionProviderKind.ZHIPU_FREE -> "智谱 · glm-4v-flash"
+        VisionProviderKind.SILICONFLOW -> "硅基流动"
+        VisionProviderKind.CUSTOM -> ui.visionConfig.model.ifBlank { "自定义" }
+        VisionProviderKind.OCR_ONLY -> "仅本地 OCR"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.headlineMedium,
+                color = c.textPrimary,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+        }
+
+        item {
+            StatusDotBar(
+                modelReady = curPreset?.isReady == true,
+                a11yReady = ui.a11yReady,
+                orbReady = ui.orbRunning,
+                onFixModel = { showModelsDialog = true },
+                onFixA11y = { ReadAccessibilityService.openSettings(ctx) },
+                onFixOrb = {
+                    if (FloatingOrbService.canOverlay(ctx)) vm.toggleOrbService()
+                    else runCatching {
+                        ctx.startActivity(
+                            Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                        )
+                    }
+                }
+            )
+        }
+
+        item { SectionLabel("模型与识图") }
+        item {
+            SurfaceCard {
+                SettingRow(
+                    icon = Icons.Rounded.Key,
+                    title = "对话模型",
+                    value = modelValue,
+                    accentValue = curPreset?.isReady == true,
+                    onClick = { showModelsDialog = true }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.ImageSearch,
+                    title = "看图解析",
+                    value = visionValue,
+                    onClick = { showVisionDialog = true }
+                )
+            }
+        }
+
+        item { SectionLabel("采集与悬浮") }
+        item {
+            SurfaceCard {
+                SettingRow(
+                    icon = Icons.Rounded.ControlCamera,
+                    title = "悬浮触发",
+                    value = if (ui.orbRunning) "运行中" else "已关闭",
+                    accentValue = ui.orbRunning,
+                    onClick = {
+                        if (FloatingOrbService.canOverlay(ctx)) vm.toggleOrbService()
+                        else runCatching {
+                            ctx.startActivity(
+                                Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                            )
+                        }
+                    }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "悬浮外观",
+                    value = ui.orbStyle.label,
+                    onClick = { showOrbStyleDialog = true }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.AccessibilityNew,
+                    title = "读屏服务",
+                    value = if (ui.a11yReady) "已开启" else "未开启",
+                    accentValue = ui.a11yReady,
+                    onClick = { ReadAccessibilityService.openSettings(ctx) }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.AutoMode,
+                    title = "切入应用自动读",
+                    value = if (ui.autoRead) "开启" else "关闭",
+                    onClick = { vm.setAutoRead(!ui.autoRead) }
+                )
+                HairlineDivider()
+                val cookieReady = ui.zhihuCookie.isNotBlank() || ui.xhsCookie.isNotBlank() || ui.parseEndpoint.isNotBlank()
+                SettingRow(
+                    icon = Icons.Rounded.Link,
+                    title = "Cookie 与远端解析",
+                    value = if (cookieReady) "已配置" else "未配置",
+                    onClick = { showCookieDialog = true }
+                )
+            }
+        }
+
+        item { SectionLabel("数据与同步") }
+        item {
+            SurfaceCard {
+                SettingRow(
+                    icon = Icons.Rounded.NoteAlt,
+                    title = "笔记联动",
+                    value = ui.noteSync.mode.label,
+                    accentValue = ui.noteSync.isReady,
+                    onClick = { showNoteDialog = true }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.FileUpload,
+                    title = "导入旧版配置",
+                    value = "dafeiyu-config.json",
+                    onClick = { importV1Picker.launch(arrayOf("*/*")) }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.CloudUpload,
+                    title = "导出配置备份",
+                    onClick = { askExportSecrets = true }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.Download,
+                    title = "导出历史 Markdown",
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+                        exportMdLauncher.launch("jarvis-v2-$stamp.md")
+                    }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = "运行日志",
+                    onClick = { showLogsDialog = true }
+                )
+            }
+        }
+    }
+
+    // ---------- 对话模型列表与编辑 ----------
+    if (showModelsDialog) {
+        AlertDialog(
+            onDismissRequest = { showModelsDialog = false },
+            title = { Text("对话模型配置") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (p in ui.presets) {
+                        val selected = p.id == curPreset?.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.selectPreset(p.id) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.Icon(
+                                imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (selected) c.accent else c.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                                Text(
+                                    text = if (p.isReady) "${p.model} · 已就绪" else "${p.model} · 缺 Key",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (p.isReady) c.accent else c.textMuted
+                                )
+                            }
+                            TextButton(onClick = { editingPreset = p }) { Text("编辑") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    editingPreset = ModelPreset("custom_${System.currentTimeMillis()}", "自定义模型", "https://api.openai.com/v1", "", "gpt-4o-mini")
+                }) { Text("新增") }
+            },
+            dismissButton = { TextButton(onClick = { showModelsDialog = false }) { Text("完成") } }
+        )
+    }
+
+    editingPreset?.let { init ->
+        var name by remember(init.id) { mutableStateOf(init.name) }
+        var baseUrl by remember(init.id) { mutableStateOf(init.baseUrl) }
+        var apiKey by remember(init.id) { mutableStateOf(init.apiKey) }
+        var model by remember(init.id) { mutableStateOf(init.model) }
+        AlertDialog(
+            onDismissRequest = { editingPreset = null },
+            title = { Text(init.name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true)
+                    OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("Base URL") }, singleLine = true)
+                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API Key") }, singleLine = true)
+                    OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.savePreset(init.copy(name = name, baseUrl = baseUrl, apiKey = apiKey, model = model))
+                    vm.selectPreset(init.id)
+                    editingPreset = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                Row {
+                    if (ui.presets.size > 1 && ui.presets.any { it.id == init.id }) {
+                        TextButton(onClick = {
+                            vm.removePreset(init.id)
+                            editingPreset = null
+                        }) { Text("删除", color = c.toneLow) }
+                    }
+                    TextButton(onClick = { editingPreset = null }) { Text("取消") }
+                }
+            }
+        )
+    }
+
+    // ---------- 看图模型配置（内置 DeepSeek 原生看图 / 智谱免费 / 硅基流动 / OCR） ----------
+    if (showVisionDialog) {
+        val templates = remember { VisionPresets.templates() }
+        var kind by remember { mutableStateOf(ui.visionConfig.kind) }
+        var vBase by remember { mutableStateOf(ui.visionConfig.baseUrl) }
+        var vKey by remember { mutableStateOf(ui.visionConfig.apiKey) }
+        var vModel by remember { mutableStateOf(ui.visionConfig.model) }
+
+        AlertDialog(
+            onDismissRequest = { showVisionDialog = false },
+            title = { Text("看图解析配置") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (t in templates) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    kind = t.kind
+                                    if (t.defaultBaseUrl.isNotBlank()) vBase = t.defaultBaseUrl
+                                    if (t.defaultModel.isNotBlank()) vModel = t.defaultModel
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = kind == t.kind, onClick = {
+                                kind = t.kind
+                                if (t.defaultBaseUrl.isNotBlank()) vBase = t.defaultBaseUrl
+                                if (t.defaultModel.isNotBlank()) vModel = t.defaultModel
+                            })
+                            Column {
+                                Text(t.title, style = MaterialTheme.typography.bodyLarge, color = c.textPrimary)
+                                Text(t.subtitle, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            }
+                        }
+                    }
+
+                    val needFields = kind == VisionProviderKind.ZHIPU_FREE ||
+                        kind == VisionProviderKind.SILICONFLOW ||
+                        kind == VisionProviderKind.CUSTOM
+                    if (needFields) {
+                        OutlinedTextField(vBase, { vBase = it }, label = { Text("Base URL") }, singleLine = true)
+                        OutlinedTextField(vKey, { vKey = it }, label = { Text("API Key") }, singleLine = true)
+                        OutlinedTextField(vModel, { vModel = it }, label = { Text("Model") }, singleLine = true)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveVision(VisionConfig(kind, vBase, vKey, vModel))
+                    showVisionDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showVisionDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (showOrbStyleDialog) {
+        AlertDialog(
+            onDismissRequest = { showOrbStyleDialog = false },
+            title = { Text("悬浮触发外观") },
+            text = {
+                Column {
+                    OrbAppearance.entries.forEach { st ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    vm.setOrbStyle(st)
+                                    showOrbStyleDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = ui.orbStyle == st, onClick = {
+                                vm.setOrbStyle(st)
+                                showOrbStyleDialog = false
+                            })
+                            Text(st.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    if (showCookieDialog) {
+        var ep by remember { mutableStateOf(ui.parseEndpoint) }
+        var zk by remember { mutableStateOf(ui.zhihuCookie) }
+        var xk by remember { mutableStateOf(ui.xhsCookie) }
+        AlertDialog(
+            onDismissRequest = { showCookieDialog = false },
+            title = { Text("Cookie 与远端解析") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(ep, { ep = it }, label = { Text("远端解析端点 (可选)") }, singleLine = true)
+                    OutlinedTextField(zk, { zk = it }, label = { Text("知乎 Cookie") }, maxLines = 3)
+                    OutlinedTextField(xk, { xk = it }, label = { Text("小红书 Cookie") }, maxLines = 3)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveCookiesAndEndpoint(ep, zk, xk)
+                    showCookieDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showCookieDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (showNoteDialog) {
+        var mode by remember { mutableStateOf(ui.noteSync.mode) }
+        var obsVault by remember { mutableStateOf(ui.noteSync.obsidianVault) }
+        var obsFolder by remember { mutableStateOf(ui.noteSync.obsidianFolder) }
+        var flomo by remember { mutableStateOf(ui.noteSync.flomoUrl) }
+        var whUrl by remember { mutableStateOf(ui.noteSync.webhookUrl) }
+        var whTok by remember { mutableStateOf(ui.noteSync.webhookToken) }
+        var autoH by remember { mutableStateOf(ui.noteSync.autoHigh) }
+
+        AlertDialog(
+            onDismissRequest = { showNoteDialog = false },
+            title = { Text("笔记库联动") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    NoteSyncMode.entries.forEach { m ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { mode = m },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = mode == m, onClick = { mode = m })
+                            Text(m.label)
+                        }
+                    }
+                    when (mode) {
+                        NoteSyncMode.OBSIDIAN -> {
+                            OutlinedTextField(obsVault, { obsVault = it }, label = { Text("Vault 名称") }, singleLine = true)
+                            OutlinedTextField(obsFolder, { obsFolder = it }, label = { Text("子目录") }, singleLine = true)
+                        }
+                        NoteSyncMode.FLOMO -> {
+                            OutlinedTextField(flomo, { flomo = it }, label = { Text("Flomo API Webhook") }, singleLine = true)
+                        }
+                        NoteSyncMode.WEBHOOK -> {
+                            OutlinedTextField(whUrl, { whUrl = it }, label = { Text("Webhook URL") }, singleLine = true)
+                            OutlinedTextField(whTok, { whTok = it }, label = { Text("Bearer Token") }, singleLine = true)
+                        }
+                        NoteSyncMode.NONE -> Unit
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("精选自动同步", Modifier.weight(1f))
+                        Switch(checked = autoH, onCheckedChange = { autoH = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveNoteSync(NoteSyncConfig(mode, obsVault, obsFolder, flomo, whUrl, whTok, autoH))
+                    showNoteDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showNoteDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (askExportSecrets) {
+        AlertDialog(
+            onDismissRequest = { askExportSecrets = false },
+            title = { Text("导出配置") },
+            text = { Text("是否将 API Key 与站点 Cookie 一并写入备份文件？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askExportSecrets = false
+                    pendingSecrets = true
+                    exportConfigLauncher.launch("jarvis-v2-config-full.json")
+                }) { Text("含密钥导出") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askExportSecrets = false
+                    pendingSecrets = false
+                    exportConfigLauncher.launch("jarvis-v2-config.json")
+                }) { Text("脱敏导出") }
+            }
+        )
+    }
+
+    if (showLogsDialog) {
+        var logs by remember { mutableStateOf(Logx.tail(120).ifBlank { "暂无运行日志" }) }
+        AlertDialog(
+            onDismissRequest = { showLogsDialog = false },
+            title = { Text("运行日志") },
+            text = {
+                Text(
+                    text = logs,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = { TextButton(onClick = { showLogsDialog = false }) { Text("关闭") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    Logx.clear()
+                    logs = "日志已清空"
+                }) {
+                    Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("清空")
+                }
+            }
+        )
+    }
+}
