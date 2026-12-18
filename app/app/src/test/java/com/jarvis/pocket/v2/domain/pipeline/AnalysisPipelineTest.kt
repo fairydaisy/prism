@@ -1,0 +1,153 @@
+package com.jarvis.pocket.v2.domain.pipeline
+
+import com.jarvis.pocket.v2.domain.dedupe.DedupeCandidate
+import com.jarvis.pocket.v2.domain.dedupe.DedupeEngine
+import com.jarvis.pocket.v2.domain.model.ArchiveItem
+import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
+import com.jarvis.pocket.v2.domain.model.ModelPreset
+import com.jarvis.pocket.v2.domain.model.Skill
+import com.jarvis.pocket.v2.domain.net.CancelToken
+import com.jarvis.pocket.v2.domain.net.ParsedPage
+import com.jarvis.pocket.v2.domain.scoring.RubricPresets
+import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
+import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
+import com.jarvis.pocket.v2.domain.scoring.TierTone
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AnalysisPipelineTest {
+
+    private class FakePorts(
+        var scoringEnabled: Boolean = true,
+        var visionEndpoint: EffectiveVisionEndpoint? = null,
+        var ocrResult: String = "",
+        var chatResponse: String = """{"oneLine":"总结到位","scores":{"I":82,"L":80,"U":78,"E":75},"flags":[],"sections":{"核心观点":"论述清晰"}}""",
+        var visionResponse: String = """{"oneLine":"看图解析成功","extractedText":"图里是关于认知偏误的讨论。","scores":{"I":75,"L":74,"U":70,"E":68},"flags":[],"sections":{"要点":"图表清晰"}}"""
+    ) : PipelinePorts {
+        var nextId = 1L
+        val items = LinkedHashMap<Long, ArchiveItem>()
+        val latestCards = HashMap<Long, JSONObject>()
+        var lastSystemPrompt = ""
+        var chatCalls = 0
+        var visionCalls = 0
+
+        override fun loadSkills() = listOf(
+            Skill(
+                id = "analyze_universal",
+                name = "通用深度解析",
+                desc = "四模式",
+                enabled = true,
+                systemPrompt = "你是一个客观的内容分析师。",
+                allowScoring = true
+            )
+        )
+        override fun activeSkillId() = "analyze_universal"
+        override fun currentPreset() = ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "sk-test", "deepseek-chat")
+        override fun effectiveVision() = visionEndpoint
+        override fun scoringPluginState() = ScoringPluginState(scoringEnabled, RubricPresets.ID_DAILY_BALANCED)
+        override fun activeRubric(): ScoringRubric = RubricPresets.all().first()
+        override fun ocrImages(mediaPaths: List<String>) = ocrResult
+        override fun resolveLink(url: String) = ParsedPage("", "", "", false, "mock", url)
+        override fun recentCandidates(sinceMs: Long) = items.values.map {
+            DedupeCandidate(it.id, it.canonicalUrl, it.contentHash, it.title, it.latestOneLine, it.createdAt)
+        }
+        override fun findItem(itemId: Long) = items[itemId]
+        override fun latestCard(itemId: Long) = latestCards[itemId]
+        override fun saveItem(
+            appName: String, title: String, url: String, canonicalUrl: String,
+            cleanText: String, rawText: String, contentHash: String, source: String,
+            mediaPaths: List<String>, author: String
+        ): Long {
+            val id = nextId++
+            items[id] = ArchiveItem(
+                id = id, appName = appName, title = title, url = url, canonicalUrl = canonicalUrl,
+                cleanText = cleanText, rawText = rawText, contentHash = contentHash,
+                source = source, mediaPaths = mediaPaths, author = author, createdAt = nowMs()
+            )
+            return id
+        }
+        override fun updateFormattedText(itemId: Long, formattedText: String) {
+            items[itemId]?.let { items[itemId] = it.copy(formattedText = formattedText) }
+        }
+        override fun saveAnalysis(
+            itemId: Long, skillId: String, rubricId: String, total: Int, grade: String,
+            tierTone: TierTone, dimensionScoresJson: String, flagsJson: String, cardJson: String, model: String
+        ) {
+            val obj = JSONObject(cardJson)
+            latestCards[itemId] = obj
+            items[itemId]?.let {
+                items[itemId] = it.copy(latestOneLine = obj.optString("oneLine"), latestTotal = total, latestGrade = grade)
+            }
+        }
+        override fun chat(
+            baseUrl: String, apiKey: String, model: String, system: String,
+            user: String, maxTokens: Int, temperature: Double, cancelToken: CancelToken?
+        ): String {
+            chatCalls++
+            lastSystemPrompt = system
+            return chatResponse
+        }
+        override fun chatVision(
+            baseUrl: String, apiKey: String, model: String, system: String,
+            user: String, mediaPaths: List<String>, maxTokens: Int, temperature: Double, cancelToken: CancelToken?
+        ): String {
+            visionCalls++
+            lastSystemPrompt = system
+            return visionResponse
+        }
+        override fun onExcellentSaved(itemId: Long) {}
+        override fun log(msg: String) {}
+        override fun nowMs() = 1_700_000_000_000L
+    }
+
+    @Test
+    fun disablingScoringPluginOmitsScoresAndFlagsCompletely() {
+        val ports = FakePorts(
+            scoringEnabled = false,
+            chatResponse = """{"oneLine":"纯提炼总结","sections":{"本质":"无评分模式输出"}}"""
+        )
+        val pipe = AnalysisPipeline(ports)
+        val body = "这是一篇讨论技术架构演进的深度文章，包含完整的工程案例和取舍分析，没有水分。".repeat(2)
+        val res = pipe.analyze("知乎", "架构复盘", "https://www.zhihu.com/p/123", body, "share")
+
+        assertFalse(res.isLocalFallback)
+        assertEquals(-1, res.total)
+        assertEquals("", res.grade)
+        assertTrue(res.flags.isEmpty())
+        assertFalse("关闭评分插件时不注入 Rubric Prompt", ports.lastSystemPrompt.contains("附加评分模块"))
+    }
+
+    @Test
+    fun visionModelRunsDirectlyOnImagesAndFallsBackToOcrOnFailure() {
+        val ports = FakePorts(
+            visionEndpoint = EffectiveVisionEndpoint("https://api.deepseek.com/v1", "sk-ds", "deepseek-flash")
+        )
+        val pipe = AnalysisPipeline(ports)
+        val res = pipe.analyze("相册", "", "", "", "image", mediaPaths = listOf("/tmp/a.jpg"))
+        assertEquals(1, ports.visionCalls)
+        assertEquals(0, ports.chatCalls)
+        assertEquals("看图解析成功", res.oneLine)
+        assertEquals(72, res.total)
+
+        // 若看图返回非法内容，应降级到本地 OCR + 文本分析
+        ports.visionResponse = "invalid json"
+        ports.ocrResult = "这是从长截图里识别出来的完整文字内容，长度足够触发一次正规认知解析流程，不含噪声。".repeat(2)
+        val fallback = pipe.analyze("相册", "", "", "", "image", mediaPaths = listOf("/tmp/b.jpg"))
+        assertEquals(2, ports.visionCalls)
+        assertEquals(1, ports.chatCalls)
+        assertEquals("总结到位", fallback.oneLine)
+    }
+
+    @Test
+    fun formatRawTextWithAiPersistsFormattedMarkdown() {
+        val ports = FakePorts()
+        val id = ports.saveItem("知乎", "标题", "", "", "断行\n文本内容测试", "断行\n文本内容测试", DedupeEngine.fingerprint("断行"), "v2", emptyList(), "")
+        ports.chatResponse = """{"formatted":"这是整理后的完整自然段文本。"}"""
+        val res = AnalysisPipeline(ports).formatRawTextWithAi(id)
+        assertTrue(res.isSuccess)
+        assertEquals("这是整理后的完整自然段文本。", ports.findItem(id)?.formattedText)
+    }
+}
