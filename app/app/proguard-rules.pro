@@ -1,10 +1,10 @@
 -keepattributes SourceFile,LineNumberTable
 
 # App & Services & Manifest components
--keep class com.jarvis.pocket.JarvisApp { *; }
--keep class com.jarvis.pocket.capture.ReadService { *; }
--keep class com.jarvis.pocket.pet.PetService { *; }
--keep class com.jarvis.pocket.ui.** { *; }
+-keep class com.jarvis.pocket.v2.JarvisApp { *; }
+-keep class com.jarvis.pocket.v2.capture.ReadAccessibilityService { *; }
+-keep class com.jarvis.pocket.v2.capture.FloatingOrbService { *; }
+-keep class com.jarvis.pocket.v2.ui.** { *; }
 -keep class androidx.core.content.FileProvider { *; }
 
 # ML Kit Chinese OCR

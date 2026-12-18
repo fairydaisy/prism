@@ -1,22 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
-
-    <style name="Theme.Jarvis" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
-        <item name="android:windowLightStatusBar">true</item>
+<resources>
+    <style name="Theme.JarvisV2" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:colorAccent">@color/hair</item>
-        <!-- Material Button 的底色取 colorPrimary，所以按钮是头发色、字是白色 -->
-        <item name="colorPrimary">@color/hair</item>
-        <item name="colorPrimaryVariant">@color/hairDeep</item>
-        <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorSecondary">@color/hair</item>
-        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <!-- 必须在 AppCompat 主题上派生，否则 AppCompatActivity 启动即崩 -->
-    <style name="Theme.Jarvis.Transparent" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="Theme.JarvisV2.Transparent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
@@ -26,17 +16,5 @@
         <item name="android:windowIsFloating">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="colorAccent">@color/hair</item>
-        <item name="colorPrimary">@color/hair</item>
-    </style>
-
-    <style name="Chip">
-        <item name="android:background">@drawable/bg_chip</item>
-        <item name="android:paddingLeft">8dp</item>
-        <item name="android:paddingRight">8dp</item>
-        <item name="android:paddingTop">3dp</item>
-        <item name="android:paddingBottom">3dp</item>
-        <item name="android:textSize">11sp</item>
-        <item name="android:textColor">@color/hair</item>
     </style>
 </resources>

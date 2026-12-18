@@ -13,6 +13,11 @@ $env:ANDROID_HOME = Join-Path $tc 'android-sdk'
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:ANDROID_USER_HOME = Join-Path $tc '.android'
 $env:GRADLE_USER_HOME = Join-Path $root '.gradle'
+$tmpDir = Join-Path $root 'tmp'
+if (-not (Test-Path $tmpDir)) { New-Item -ItemType Directory -Path $tmpDir | Out-Null }
+$env:TEMP = $tmpDir
+$env:TMP = $tmpDir
+$env:GRADLE_OPTS = "-Djava.io.tmpdir=$tmpDir"
 $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:PATH"
 
 Set-Location (Join-Path $root 'app')

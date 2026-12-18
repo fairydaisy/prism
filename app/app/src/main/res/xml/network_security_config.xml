@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 保留局域网自建 Ollama / 本地解析服务的明文 HTTP 兼容（Android 不支持 CIDR 通配，由 UrlGuard 进一步拦截携带凭证的公网 HTTP） -->
+    <!-- 保留局域网 Ollama / 本地解析服务的明文 HTTP 兼容（公网明文密钥请求由 UrlGuard 拦截） -->
     <base-config cleartextTrafficPermitted="true" />
-    <!-- 明确禁止主流云端 API、笔记同步与技能广场域名的明文 HTTP 降级 -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">api.deepseek.com</domain>
+        <domain includeSubdomains="true">open.bigmodel.cn</domain>
+        <domain includeSubdomains="true">api.siliconflow.cn</domain>
         <domain includeSubdomains="true">api.moonshot.cn</domain>
         <domain includeSubdomains="true">dashscope.aliyuncs.com</domain>
         <domain includeSubdomains="true">api.openai.com</domain>
         <domain includeSubdomains="true">openrouter.ai</domain>
-        <domain includeSubdomains="true">api.siliconflow.cn</domain>
         <domain includeSubdomains="true">v.flomoapp.com</domain>
         <domain includeSubdomains="true">raw.githubusercontent.com</domain>
         <domain includeSubdomains="true">github.com</domain>

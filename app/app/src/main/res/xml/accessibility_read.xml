@@ -7,4 +7,4 @@
     android:canTakeScreenshot="true"
     android:description="@string/a11y_desc"
     android:notificationTimeout="200"
-    android:settingsActivity="com.jarvis.pocket.ui.MainActivity" />
+    android:settingsActivity="com.jarvis.pocket.v2.ui.MainActivity" />
