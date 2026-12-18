@@ -1,43 +1,48 @@
-# 大肥鱼 · Jarvis Pocket
+# 大肥鱼 · Jarvis Pocket V2
 
-手机上的认知助手桌宠：把在小红书/知乎/淘宝/公众号看到的东西丢给它，它先把修辞剥掉，再告诉你这段内容**值不值得读、哪里在骗你**。
+极简、克制的移动端 AI 认知阅读与信息提纯工具：把小红书、知乎、公众号文章或长截图发给它，自动剥离互动噪声与情绪修辞，按自定义技能与可选评分插件输出高信噪比结构化卡片。
 
-- 平台：Android 9.0+（minSdk 28），自签名侧载
-- 当前版本：**v1.0.0-rc3**（推荐主流手机安装 `dist/jarvis-pocket-1.0.0-rc3-arm64-release.apk`，或通用包 `dist/jarvis-pocket-1.0.0-rc3-release.apk`；`-debug.apk` 仅开发自用）
+- 平台：Android 9.0+（minSdk 28），BYOK（自带密钥）+ 自签名侧载
+- 当前版本：**v2.0.0-alpha1**（开发期独立包名 `com.jarvis.pocket.v2`，可与 V1 并存安装；产物 `dist/jarvis-pocket-2.0.0-alpha1-arm64-release.apk` 仅 19.7 MB，调试包 `jarvis-pocket-2.0.0-alpha1-arm64-debug.apk`）
+- 旧版归档：V1 代码完整保留在 Git 分支 `legacy/v1`（Tag `v1.0.0-rc3-legacy`）
 - 开源协议：**MIT License**（见 [LICENSE](LICENSE)，[多机型权限与保活指南](docs/多机型权限与保活指南.md)）
-- 模型：任何 OpenAI 兼容接口（DeepSeek / Kimi / 通义 / 本机 Ollama）
+- 模型兼容：DeepSeek（含 `deepseek-flash` 原生看图）、智谱免费 `glm-4v-flash`、硅基流动、OpenRouter、Kimi、通义千问、本机 Ollama
 
 ---
 
-## 一、它能干什么
+## 一、V2 核心能力
 
-| 能力 | 说明 |
+| 模块 | 说明 |
 | --- | --- |
-| 系统分享 | 任何 App 的「分享」里选「大肥鱼」，正文/链接/图片直接进来 |
-| 剪贴板 | 点一下桌宠，读当前剪贴板里的链接或正文 |
-| 手动喂 | App 里「喂一条」，可粘贴文字、选图片、选文件（txt/md/html） |
-| 链接解析 | 分享一个链接时先自己抓正文（公众号✅ 知乎⚠️ 小红书⚠️ 通用网页✅） |
-| 认知解剖 | 五维打分 + 8 段拆解 + 红旗标签 + 3 个追问 + 1 个可执行动作 |
-| 技能 | 11 个预置 + `🌐 技能广场` 一键导入（含离线内置包）+ 自定义纯文本编辑与 `.skill` 分享 |
-| 多视角对比 | 同一条目换技能重评后支持顶部标签零 Token 切换，并提供「⚖️ 对比视图」交叉检验 |
-| 笔记联动 | 支持 Obsidian URI / Flomo API / 通用 Webhook 一键沉淀，可选高营养自动推送 |
-| 桌宠 | 悬浮在最上层，吃到不同质量的内容换不同表情，弹出可点击结果胶囊 + 通知回执 |
-| 认知雷达 | 档案流按天分组/搜索/折叠原文；认知雷达支持本周/近30天/全部与平台/作者信源质量排行 |
+| 三栏极简界面 | **收件箱**（按日分组/搜索/收藏/+ 输入）/ **工作台**（技能 · 评分插件 · 质量雷达）/ **设置**（6dp 状态圆点 + 精简配置行） |
+| 评分插件解耦 | 独立总开关 + 可视化 Rubric 编辑器，支持任意增删维度/调权重/红旗开关/改分数线，采用 0–100 连续校准 |
+| 防误判查重 | `canonicalUrl` 优先 + 清洗后有效正文（≥120 字）SHA-256 双维度判重，不同知乎文章不再误判重，取消静默读取旧剪贴板 |
+| 原文可读性清洗 | 无障碍屏幕边界过滤 + 分平台正则清洗，剥离点赞/收藏/评论/导航噪声并合并断行；卡片内提供按需「AI 精修排版」 |
+| 多模态看图预设 | 一键选择 **DeepSeek 原生看图 (`deepseek-flash` 复用主 Key)** / **智谱免费 (`glm-4v-flash`)** / 硅基流动 / 仅本地 OCR |
+| 悬浮触发与分享 | 默认 48dp 极简悬浮球（可切换回「大肥鱼皮肤」），支持多图系统分享（最多 6 张）、Obsidian / Flomo / Webhook 联动 |
 
 ---
 
-## 二、安装
+## 二、安装与从 V1 迁移
 
-1. 把 `dist/jarvis-pocket-1.0.0-rc3-arm64-release.apk`（主流 64 位安卓机）或通用包 `dist/jarvis-pocket-1.0.0-rc3-release.apk` 传到手机安装（允许「未知来源」；受限设置/保活步骤见 [docs/多机型权限与保活指南.md](docs/多机型权限与保活指南.md)）。
-2. 首次打开先点「看示例卡片」看成品；再按首页「3 分钟上手」的提示：配模型 Key → 开读屏服务 → 给悬浮窗权限。
-3. 原来装过 `-debug` 包的，换 `-release` 包前先在「设置 → 配置备份」导出一份配置（不带密钥版导入后会沿用本机 Key），再卸载旧包装新包，粘回 API Key 即可。
-4. 发布签名文件在 `tools/release.keystore` + `tools/keystore.properties`，**丢了就没法给老用户升级**，务必备份；`tools/build.ps1` 一次产出 debug + release 两个包。
-
-> 装完第一次如果桌面图标没变，是启动器缓存，重启桌面或等一会儿。
+1. 在旧版 V1 的「设置 → 导出配置」生成 `dafeiyu-config.json`（含密钥或不含密钥均可）。
+2. 直接安装 `dist/jarvis-pocket-2.0.0-alpha1-arm64-release.apk`（测试用 `dist/jarvis-pocket-2.0.0-alpha1-arm64-debug.apk`），包名 `com.jarvis.pocket.v2` 与旧版互不冲突。
+3. 打开 V2 进入「设置 → 导入旧版配置」，选择 `dafeiyu-config.json` 即可一键迁入模型 Key、站点 Cookie、笔记联动与自定义技能。
 
 ---
 
-## 三、配置
+## 三、开发与构建（Windows 便携工具链）
+
+```powershell
+# 运行纯 JVM 单元测试
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test.ps1
+
+# 构建 Debug + Release APK（含 arm64 拆包，产物自动同步至 dist/）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build.ps1
+```
+
+> 以下是 V1 时代留存的配置说明参考：
+
 
 ### 1. 模型配置（必填）
 
