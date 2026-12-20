@@ -33,7 +33,7 @@ object RubricStore {
 
     private fun ensureSeeded(ctx: Context) {
         val d = dir(ctx)
-        val marker = File(d, ".seeded_v2")
+        val marker = File(d, ".seeded_v2_1")
         if (marker.exists()) return
         for (r in RubricPresets.all()) {
             val f = File(d, "${r.id}.rubric.json")

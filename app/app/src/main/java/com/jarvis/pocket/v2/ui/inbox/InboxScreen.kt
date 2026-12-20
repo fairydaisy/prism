@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,11 +53,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -84,37 +90,27 @@ fun InboxScreen(
     val c = JarvisTheme.colors
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    // 0 全部 / 1 收藏 / 2 精选(仅评分开启时)
-    var filterTab by remember { mutableIntStateOf(0) }
     var showFeedSheet by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<ArchiveItem?>(null) }
 
     val scoringEnabled = ui.scoringState.enabled
-    if (!scoringEnabled && filterTab == 2) filterTab = 0
+    val pageCount = if (scoringEnabled) 3 else 2
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
+    val scope = rememberCoroutineScope()
 
-    val filtered = remember(ui.items, query, filterTab, scoringEnabled) {
-        val kw = query.trim().lowercase(Locale.CHINA)
-        ui.items.filter { item ->
-            val tabOk = when (filterTab) {
-                1 -> item.fav
-                2 -> scoringEnabled && (item.latestTone == TierTone.EXCELLENT || item.latestTotal >= 80)
-                else -> true
-            }
-            if (!tabOk) return@filter false
-            if (kw.isEmpty()) return@filter true
-            (item.title + " " + item.latestOneLine + " " + item.cleanText + " " + item.appName)
-                .lowercase(Locale.CHINA)
-                .contains(kw)
+    LaunchedEffect(pageCount) {
+        if (pagerState.currentPage >= pageCount) {
+            pagerState.scrollToPage(0)
         }
     }
 
-    val grouped = remember(filtered) { groupByDay(filtered) }
     val modelReady = ui.currentPreset?.isReady == true
     val showDots = !modelReady || !ui.a11yReady || !ui.orbReadySafe()
+    val autopilotOn = ui.automation.autopilotEnabled
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 极简顶栏
+            // 极简顶栏 + 无人驾驶/手动驾驶一键胶囊开关
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -135,6 +131,32 @@ fun InboxScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
+                Surface(
+                    onClick = { vm.toggleAutopilot(!autopilotOn) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (autopilotOn) c.accentSoft else c.card,
+                    border = BorderStroke(1.dp, if (autopilotOn) c.accent else c.hairline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (autopilotOn) Icons.Rounded.AutoAwesome else Icons.Rounded.TouchApp,
+                            contentDescription = null,
+                            tint = if (autopilotOn) c.accent else c.textMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (autopilotOn) "无人驾驶" else "手动",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (autopilotOn) c.accent else c.textSecondary
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     searchOpen = !searchOpen
                     if (!searchOpen) query = ""
@@ -160,7 +182,7 @@ fun InboxScreen(
                 )
             }
 
-            // 筛选胶囊条
+            // 筛选胶囊条（与下方 HorizontalPager 双向联动，支持左右滑动切换）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -168,19 +190,19 @@ fun InboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
-                    selected = filterTab == 0,
-                    onClick = { filterTab = 0 },
+                    selected = pagerState.currentPage == 0,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
                     label = { Text("全部") }
                 )
                 FilterChip(
-                    selected = filterTab == 1,
-                    onClick = { filterTab = 1 },
+                    selected = pagerState.currentPage == 1,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
                     label = { Text("收藏") }
                 )
                 if (scoringEnabled) {
                     FilterChip(
-                        selected = filterTab == 2,
-                        onClick = { filterTab = 2 },
+                        selected = pagerState.currentPage == 2,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
                         label = { Text("精选") }
                     )
                 }
@@ -206,35 +228,63 @@ fun InboxScreen(
                 )
             }
 
-            if (grouped.isEmpty()) {
-                EmptyPlaceholder(
-                    icon = Icons.Rounded.Inbox,
-                    title = if (query.isNotBlank()) "未找到匹配内容" else "收件箱为空",
-                    subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右下角 + 添加，或在其他应用分享到这里",
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for ((dayLabel, dayItems) in grouped) {
-                        item(key = "day_$dayLabel") {
-                            Text(
-                                text = dayLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = c.textMuted,
-                                modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp)
-                            )
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { page ->
+                val pageFiltered = remember(ui.items, query, page, scoringEnabled) {
+                    val kw = query.trim().lowercase(Locale.CHINA)
+                    ui.items.filter { item ->
+                        val tabOk = when (page) {
+                            1 -> item.fav
+                            2 -> scoringEnabled && (item.latestTone == TierTone.EXCELLENT || item.latestTotal >= 80)
+                            else -> true
                         }
-                        items(dayItems, key = { it.id }) { item ->
-                            FeedCardItem(
-                                item = item,
-                                showScoring = scoringEnabled,
-                                onClick = { onOpenCard(item.id) },
-                                onLongClick = { deleteCandidate = item }
-                            )
+                        if (!tabOk) return@filter false
+                        if (kw.isEmpty()) return@filter true
+                        (item.title + " " + item.latestOneLine + " " + item.cleanText + " " + item.appName)
+                            .lowercase(Locale.CHINA)
+                            .contains(kw)
+                    }
+                }
+                val pageGrouped = remember(pageFiltered) { groupByDay(pageFiltered) }
+
+                if (pageGrouped.isEmpty()) {
+                    val emptyTitle = when {
+                        query.isNotBlank() -> "未找到匹配内容"
+                        page == 1 -> "暂无收藏"
+                        page == 2 -> "暂无精选"
+                        else -> "收件箱为空"
+                    }
+                    EmptyPlaceholder(
+                        icon = Icons.Rounded.Inbox,
+                        title = emptyTitle,
+                        subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右下角 + 添加，或在其他应用分享到这里",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for ((dayLabel, dayItems) in pageGrouped) {
+                            item(key = "day_${page}_$dayLabel") {
+                                Text(
+                                    text = dayLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = c.textMuted,
+                                    modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(dayItems, key = { "${page}_${it.id}" }) { item ->
+                                FeedCardItem(
+                                    item = item,
+                                    showScoring = scoringEnabled,
+                                    onClick = { onOpenCard(item.id) },
+                                    onLongClick = { deleteCandidate = item }
+                                )
+                            }
                         }
                     }
                 }

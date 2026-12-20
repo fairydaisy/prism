@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jarvis.pocket.v2.domain.model.AnalysisRecord
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
@@ -237,7 +238,40 @@ fun CardDetailScreen(
             val subLine = listOf(item.appName, item.author).filter { it.isNotBlank() }.joinToString(" · ")
             if (subLine.isNotBlank()) {
                 Text(subLine, style = MaterialTheme.typography.labelMedium, color = c.textMuted)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+            }
+
+            // 路由元数据标签（类型 / 技能 / 评分方案）
+            if (activeRec != null) {
+                val routedCat = activeRec.card.optString("routedCategory").trim()
+                val sName = skillMap[activeRec.skillId]?.name.orEmpty()
+                val rName = if (ui.scoringState.enabled) activeRec.card.optString("rubricName").trim() else ""
+                val chips = buildList {
+                    if (routedCat.isNotBlank()) add("智能识别 · $routedCat")
+                    if (sName.isNotBlank()) add(sName)
+                    if (rName.isNotBlank()) add(rName)
+                }
+                if (chips.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    ) {
+                        items(chips) { label ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = c.card,
+                                border = BorderStroke(1.dp, c.hairline)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.textSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 切换到多个技能结果
@@ -306,6 +340,32 @@ fun CardDetailScreen(
 
                 if (activeRec != null) {
                     AnalysisSectionsBody(activeRec)
+                    val verifyArr = activeRec.card.optJSONArray("verifySources")
+                    if (verifyArr != null && verifyArr.length() > 0) {
+                        Spacer(Modifier.height(12.dp))
+                        SurfaceCard {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("参考来源", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                                for (i in 0 until verifyArr.length()) {
+                                    val src = verifyArr.optJSONObject(i) ?: continue
+                                    val sUrl = src.optString("url").trim()
+                                    val sTitle = src.optString("title", sUrl).trim()
+                                    if (sUrl.isBlank()) continue
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sUrl))) }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInBrowser, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(sTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (item.url.isNotBlank()) {

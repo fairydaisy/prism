@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,7 +54,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +78,7 @@ import com.jarvis.pocket.v2.domain.skill.SkillText
 import com.jarvis.pocket.v2.ui.AppUiState
 import com.jarvis.pocket.v2.ui.AppViewModel
 import com.jarvis.pocket.v2.ui.components.EmptyPlaceholder
+import com.jarvis.pocket.v2.ui.components.HairlineDivider
 import com.jarvis.pocket.v2.ui.components.SectionLabel
 import com.jarvis.pocket.v2.ui.components.SurfaceCard
 import com.jarvis.pocket.v2.ui.theme.JarvisTheme
@@ -85,7 +90,8 @@ fun StudioScreen(
     vm: AppViewModel
 ) {
     val c = JarvisTheme.colors
-    var subTab by remember { mutableIntStateOf(0) } // 0 技能 / 1 评分插件 / 2 雷达
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 }) // 0 技能 / 1 评分插件 / 2 雷达
+    val scope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -109,18 +115,23 @@ fun StudioScreen(
         ) {
             listOf("技能", "评分插件", "雷达").forEachIndexed { idx, title ->
                 SegmentedButton(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
+                    selected = pagerState.currentPage == idx,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
                     shape = SegmentedButtonDefaults.itemShape(idx, 3)
                 ) { Text(title) }
             }
         }
 
         Spacer(Modifier.height(6.dp))
-        when (subTab) {
-            0 -> SkillsPane(ui, vm, Modifier.weight(1f))
-            1 -> ScoringPluginPane(ui, vm, Modifier.weight(1f))
-            else -> RadarPane(ui, Modifier.weight(1f))
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { page ->
+            when (page) {
+                0 -> SkillsPane(ui, vm, Modifier.fillMaxSize())
+                1 -> ScoringPluginPane(ui, vm, Modifier.fillMaxSize())
+                else -> RadarPane(ui, Modifier.fillMaxSize())
+            }
         }
     }
 }
@@ -156,6 +167,24 @@ private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Mo
                 Icon(Icons.Rounded.Explore, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("技能广场")
+            }
+        }
+
+        SurfaceCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "自动识别内容选技能",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = ui.automation.autoSelectSkill,
+                    onCheckedChange = { vm.setAutoSelectSkill(it) }
+                )
             }
         }
 
@@ -283,7 +312,7 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                     Column(modifier = Modifier.weight(1f)) {
                         Text("启用评分插件", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                         Text(
-                            text = if (ui.scoringState.enabled) "已开启 · 分析时附带质量评分" else "已关闭 · 纯内容分析模式",
+                            text = if (ui.scoringState.enabled) "已开启 · 附带质量评分" else "已关闭 · 纯内容分析",
                             style = MaterialTheme.typography.labelMedium,
                             color = c.textMuted
                         )
@@ -292,6 +321,24 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                         checked = ui.scoringState.enabled,
                         onCheckedChange = { vm.toggleScoringPlugin(it) }
                     )
+                }
+                if (ui.scoringState.enabled) {
+                    HairlineDivider()
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "自动匹配评分标准",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = ui.automation.autoSelectRubric,
+                            onCheckedChange = { vm.setAutoSelectRubric(it) }
+                        )
+                    }
                 }
             }
         }

@@ -5,6 +5,7 @@ import com.jarvis.pocket.v2.domain.dedupe.DedupeCandidate
 import com.jarvis.pocket.v2.domain.dedupe.DedupeEngine
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.DuplicateHit
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
 import com.jarvis.pocket.v2.domain.model.JsonExtractor
@@ -16,10 +17,15 @@ import com.jarvis.pocket.v2.domain.net.LlmErrorClassifier
 import com.jarvis.pocket.v2.domain.net.LlmErrorKind
 import com.jarvis.pocket.v2.domain.net.ParsedPage
 import com.jarvis.pocket.v2.domain.net.Sources
+import com.jarvis.pocket.v2.domain.router.ContentRouter
+import com.jarvis.pocket.v2.domain.router.RouteDecision
 import com.jarvis.pocket.v2.domain.scoring.RubricMath
 import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.scoring.TierTone
+import com.jarvis.pocket.v2.domain.verify.FactCheckHelper
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchEvidence
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -30,6 +36,10 @@ interface PipelinePorts {
     fun effectiveVision(): EffectiveVisionEndpoint?
     fun scoringPluginState(): ScoringPluginState
     fun activeRubric(): ScoringRubric?
+    fun loadRubrics(): List<ScoringRubric> = activeRubric()?.let { listOf(it) } ?: emptyList()
+    fun automationConfig(): AutomationConfig = AutomationConfig()
+    fun searchConfig(): SearchConfig = SearchConfig()
+    fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> = emptyList()
     fun ocrImages(mediaPaths: List<String>): String
     fun resolveLink(url: String): ParsedPage
     fun recentCandidates(sinceMs: Long): List<DedupeCandidate>
@@ -265,30 +275,87 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         }
 
         val scoringState = ports.scoringPluginState()
-        val rubric = if (scoringState.enabled && useSkill.allowScoring) ports.activeRubric() else null
-        val truncated = cleanText.take(useSkill.maxChars)
-        val modelToUse = useSkill.model.ifBlank { preset.model }
+        val automation = ports.automationConfig()
+        val searchCfg = ports.searchConfig()
+        val allSkills = ports.loadSkills()
+        val allRubrics = ports.loadRubrics()
+
+        val shouldRoute = skillId.isNullOrBlank() &&
+            (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric) || automation.autoFactCheck || searchCfg.autoFactCheck)
+        val routeDecision: RouteDecision? = if (shouldRoute) {
+            try {
+                classifyContent(preset, detectedApp, resolvedTitle, cleanText, cancelToken)
+            } catch (e: LlmError) {
+                if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, useSkill)
+                ContentRouter.heuristicClassify(detectedApp, resolvedTitle, cleanText)
+            }
+        } else null
+
+        val effectiveSkill = if (skillId.isNullOrBlank()) {
+            ContentRouter.resolveSkill(routeDecision, allSkills, useSkill, automation.autoSelectSkill) ?: useSkill
+        } else useSkill
+
+        val rubric = if (scoringState.enabled && effectiveSkill.allowScoring) {
+            ContentRouter.resolveRubric(routeDecision, allRubrics, ports.activeRubric(), automation.autoSelectRubric)
+        } else null
+
+        var verifyBlock = ""
+        val evidences = ArrayList<SearchEvidence>()
+        if (routeDecision != null && routeDecision.category.needsWebVerify &&
+            (automation.autoFactCheck || searchCfg.autoFactCheck)
+        ) {
+            val queries = routeDecision.verifyClaims
+                .ifEmpty { listOfNotNull(resolvedTitle.take(40).ifBlank { null }) }
+                .take(2)
+            if (searchCfg.isReady && queries.isNotEmpty()) {
+                val seenUrls = HashSet<String>()
+                for (q in queries) {
+                    val found = runCatching { ports.searchWeb(q, searchCfg) }.getOrDefault(emptyList())
+                    for (ev in found) {
+                        if (ev.url.isNotBlank() && seenUrls.add(ev.url)) {
+                            evidences.add(ev)
+                            if (evidences.size >= 5) break
+                        }
+                    }
+                    if (evidences.size >= 5) break
+                }
+            }
+            verifyBlock = FactCheckHelper.buildPromptBlock(queries, evidences, attemptedWebSearch = searchCfg.isReady)
+        }
+
+        val truncated = cleanText.take(effectiveSkill.maxChars)
+        val modelToUse = effectiveSkill.model.ifBlank { preset.model }
 
         var lastErr = ""
         for (attempt in 0..1) {
             cancelToken?.checkCancelled()
             try {
                 val retryHint = if (attempt == 0) "" else "\n\n上一次未输出合法 JSON，请严格只返回一个 JSON 对象。"
-                val sys = useSkill.systemPrompt +
+                val sys = effectiveSkill.systemPrompt +
                     OUTPUT_SHAPE +
                     (if (rubric != null) RubricMath.buildPromptInstruction(rubric) else "") +
+                    verifyBlock +
                     retryHint
-                val userPrompt = renderUserPrompt(useSkill.userTemplate, detectedApp, resolvedTitle, effectiveUrl, truncated)
+                val userPrompt = renderUserPrompt(effectiveSkill.userTemplate, detectedApp, resolvedTitle, effectiveUrl, truncated)
 
                 val rawResp = ports.chat(
                     preset.baseUrl, preset.apiKey, modelToUse,
-                    sys, userPrompt, useSkill.maxTokens, useSkill.temperature, cancelToken
+                    sys, userPrompt, effectiveSkill.maxTokens, effectiveSkill.temperature, cancelToken
                 )
                 val card = JsonExtractor.extract(rawResp)
                     ?: throw LlmError(LlmErrorKind.PARSE, "模型未返回 JSON")
-                return finalizeModelCard(itemId, useSkill, rubric, card, modelToUse, attachItemId == null)
+                return finalizeModelCard(
+                    itemId = itemId,
+                    skill = effectiveSkill,
+                    rubric = rubric,
+                    card = card,
+                    modelUsed = modelToUse,
+                    isNewItem = attachItemId == null,
+                    routeDecision = routeDecision,
+                    evidences = evidences
+                )
             } catch (e: LlmError) {
-                if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, useSkill)
+                if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, effectiveSkill)
                 lastErr = e.message ?: e.toString()
                 if (LlmErrorClassifier.isFatalForJsonRetry(e)) break
             } catch (e: Exception) {
@@ -298,8 +365,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
 
         val humanErr = LlmErrorClassifier.humanMessage(lastErr, retryable = true)
         val card = simpleCard(humanErr).put("error", lastErr)
-        ports.saveAnalysis(itemId, useSkill.id, "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
-        return AnalyzeResult(itemId, useSkill.id, useSkill.name, humanErr, -1, "未分析", TierTone.NEUTRAL, emptyList(), card, true, lastErr)
+        ports.saveAnalysis(itemId, effectiveSkill.id, "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
+        return AnalyzeResult(itemId, effectiveSkill.id, effectiveSkill.name, humanErr, -1, "未分析", TierTone.NEUTRAL, emptyList(), card, true, lastErr)
     }
 
     fun reanalyze(itemId: Long, skillId: String?, cancelToken: CancelToken? = null): AnalyzeResult {
@@ -406,13 +473,45 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         }
     }
 
+    private fun classifyContent(
+        preset: ModelPreset,
+        appName: String,
+        title: String,
+        cleanText: String,
+        cancelToken: CancelToken?
+    ): RouteDecision {
+        return try {
+            cancelToken?.checkCancelled()
+            val raw = ports.chat(
+                baseUrl = preset.baseUrl,
+                apiKey = preset.apiKey,
+                model = preset.model,
+                system = ContentRouter.buildClassifierSystemPrompt(),
+                user = ContentRouter.buildClassifierUserPrompt(appName, title, cleanText),
+                maxTokens = 200,
+                temperature = 0.0,
+                cancelToken = cancelToken
+            )
+            ContentRouter.parseDecision(raw) ?: ContentRouter.heuristicClassify(appName, title, cleanText)
+        } catch (e: LlmError) {
+            if (e.kind == LlmErrorKind.CANCELLED) throw e
+            ports.log("智能分类回退规则：${e.message}")
+            ContentRouter.heuristicClassify(appName, title, cleanText)
+        } catch (e: Exception) {
+            ports.log("智能分类回退规则：${e.message}")
+            ContentRouter.heuristicClassify(appName, title, cleanText)
+        }
+    }
+
     private fun finalizeModelCard(
         itemId: Long,
         skill: Skill,
         rubric: ScoringRubric?,
         card: JSONObject,
         modelUsed: String,
-        isNewItem: Boolean
+        isNewItem: Boolean,
+        routeDecision: RouteDecision? = null,
+        evidences: List<SearchEvidence> = emptyList()
     ): AnalyzeResult {
         val eval = if (rubric != null) RubricMath.evaluate(card, rubric) else null
         val total = eval?.total ?: -1
@@ -423,6 +522,20 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         card.put("total", total)
         card.put("grade", grade)
         card.put("tierTone", tone.key)
+        if (routeDecision != null) {
+            card.put("routedCategory", routeDecision.category.label)
+            card.put("routedCategoryId", routeDecision.category.id)
+            if (routeDecision.reason.isNotBlank()) {
+                card.put("routedReason", routeDecision.reason)
+            }
+        }
+        if (evidences.isNotEmpty() && (card.optJSONArray("verifySources")?.length() ?: 0) == 0) {
+            val arr = JSONArray()
+            for (ev in evidences) {
+                arr.put(JSONObject().put("title", ev.title).put("url", ev.url))
+            }
+            card.put("verifySources", arr)
+        }
         if (rubric != null) {
             card.put("rubricId", rubric.id)
             card.put("rubricName", rubric.name)
@@ -465,7 +578,9 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             tierTone = tone,
             flags = flags,
             card = card,
-            isLocalFallback = false
+            isLocalFallback = false,
+            routedCategory = routeDecision?.category?.label.orEmpty(),
+            rubricName = rubric?.name.orEmpty()
         )
     }
 

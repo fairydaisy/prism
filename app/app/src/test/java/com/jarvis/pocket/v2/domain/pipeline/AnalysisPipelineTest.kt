@@ -3,6 +3,7 @@ package com.jarvis.pocket.v2.domain.pipeline
 import com.jarvis.pocket.v2.domain.dedupe.DedupeCandidate
 import com.jarvis.pocket.v2.domain.dedupe.DedupeEngine
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.Skill
@@ -12,6 +13,9 @@ import com.jarvis.pocket.v2.domain.scoring.RubricPresets
 import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.scoring.TierTone
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchEvidence
+import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +29,12 @@ class AnalysisPipelineTest {
         var visionEndpoint: EffectiveVisionEndpoint? = null,
         var ocrResult: String = "",
         var chatResponse: String = """{"oneLine":"总结到位","scores":{"I":82,"L":80,"U":78,"E":75},"flags":[],"sections":{"核心观点":"论述清晰"}}""",
-        var visionResponse: String = """{"oneLine":"看图解析成功","extractedText":"图里是关于认知偏误的讨论。","scores":{"I":75,"L":74,"U":70,"E":68},"flags":[],"sections":{"要点":"图表清晰"}}"""
+        var visionResponse: String = """{"oneLine":"看图解析成功","extractedText":"图里是关于认知偏误的讨论。","scores":{"I":75,"L":74,"U":70,"E":68},"flags":[],"sections":{"要点":"图表清晰"}}""",
+        var automation: AutomationConfig = AutomationConfig(),
+        var searchCfg: SearchConfig = SearchConfig(),
+        var searchResults: List<SearchEvidence> = emptyList(),
+        var routerResponse: String = "",
+        var extraSkills: List<Skill> = emptyList()
     ) : PipelinePorts {
         var nextId = 1L
         val items = LinkedHashMap<Long, ArchiveItem>()
@@ -33,6 +42,7 @@ class AnalysisPipelineTest {
         var lastSystemPrompt = ""
         var chatCalls = 0
         var visionCalls = 0
+        var searchCalls = 0
 
         override fun loadSkills() = listOf(
             Skill(
@@ -43,12 +53,19 @@ class AnalysisPipelineTest {
                 systemPrompt = "你是一个客观的内容分析师。",
                 allowScoring = true
             )
-        )
+        ) + extraSkills
         override fun activeSkillId() = "analyze_universal"
         override fun currentPreset() = ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "sk-test", "deepseek-chat")
         override fun effectiveVision() = visionEndpoint
         override fun scoringPluginState() = ScoringPluginState(scoringEnabled, RubricPresets.ID_DAILY_BALANCED)
         override fun activeRubric(): ScoringRubric = RubricPresets.all().first()
+        override fun loadRubrics(): List<ScoringRubric> = RubricPresets.all()
+        override fun automationConfig(): AutomationConfig = automation
+        override fun searchConfig(): SearchConfig = searchCfg
+        override fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> {
+            searchCalls++
+            return searchResults
+        }
         override fun ocrImages(mediaPaths: List<String>) = ocrResult
         override fun resolveLink(url: String) = ParsedPage("", "", "", false, "mock", url)
         override fun recentCandidates(sinceMs: Long) = items.values.map {
@@ -86,6 +103,9 @@ class AnalysisPipelineTest {
             baseUrl: String, apiKey: String, model: String, system: String,
             user: String, maxTokens: Int, temperature: Double, cancelToken: CancelToken?
         ): String {
+            if (system.contains("超轻量内容分类器") && routerResponse.isNotBlank()) {
+                return routerResponse
+            }
             chatCalls++
             lastSystemPrompt = system
             return chatResponse
@@ -169,5 +189,55 @@ class AnalysisPipelineTest {
         assertEquals(2, ports.visionCalls)
         assertEquals(1, ports.chatCalls)
         assertEquals("总结到位", res2.oneLine)
+    }
+
+    @Test
+    fun autopilotRoutesScienceSkillRubricAndInjectsWebEvidence() {
+        val ports = FakePorts(
+            scoringEnabled = true,
+            automation = AutomationConfig(
+                autopilotEnabled = true,
+                autoSelectSkill = true,
+                autoSelectRubric = true,
+                autoFactCheck = true
+            ),
+            searchCfg = SearchConfig(SearchProviderKind.TAVILY, "", "tvly-test", autoFactCheck = true),
+            searchResults = listOf(SearchEvidence("权威综述", "https://nih.gov/sleep", "睡眠巩固海马体记忆")),
+            routerResponse = """{"category":"science_explainer","reason":"心理学机制","claims":["睡眠巩固记忆"]}""",
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。")),
+            chatResponse = """{"oneLine":"机制基本成立","scores":{"F":85,"M":82,"C":80,"R":78},"flags":[],"sections":{"核查结论":"与NIH资料一致"}}"""
+        )
+        val body = "心理学研究表明深度睡眠有助于海马体巩固长期记忆，相关神经机制已被多次实验验证。".repeat(3)
+        val res = AnalysisPipeline(ports).analyze("知乎", "睡眠与记忆", "https://www.zhihu.com/p/999", body, "share")
+
+        assertEquals("science_factcheck", res.skillId)
+        assertEquals("科普核查", res.routedCategory)
+        assertEquals("科普严谨度审查", res.rubricName)
+        assertEquals(1, ports.searchCalls)
+        assertTrue(ports.lastSystemPrompt.contains("https://nih.gov/sleep"))
+        assertEquals(1, res.card.optJSONArray("verifySources")?.length())
+    }
+
+    @Test
+    fun scoringOffSuppressesAutoRubricEvenWhenAutopilotIsOn() {
+        val ports = FakePorts(
+            scoringEnabled = false,
+            automation = AutomationConfig(
+                autopilotEnabled = true,
+                autoSelectSkill = true,
+                autoSelectRubric = true,
+                autoFactCheck = false
+            ),
+            routerResponse = """{"category":"science_explainer","reason":"科普","claims":[]}""",
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。")),
+            chatResponse = """{"oneLine":"纯科普解读","sections":{"核心机制":"解释清晰"}}"""
+        )
+        val body = "心理学研究表明深度睡眠有助于海马体巩固长期记忆，相关神经机制已被多次实验验证。".repeat(3)
+        val res = AnalysisPipeline(ports).analyze("知乎", "睡眠", "https://www.zhihu.com/p/888", body, "share")
+
+        assertEquals("science_factcheck", res.skillId)
+        assertEquals(-1, res.total)
+        assertEquals("", res.rubricName)
+        assertFalse(ports.lastSystemPrompt.contains("附加评分模块"))
     }
 }

@@ -15,11 +15,13 @@ import com.jarvis.pocket.v2.data.SkillStore
 import com.jarvis.pocket.v2.domain.model.AnalysisRecord
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.DuplicateHit
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.RadarRow
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.net.CancelToken
@@ -27,6 +29,7 @@ import com.jarvis.pocket.v2.domain.net.Sources
 import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.skill.SkillText
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.NoteSyncClient
 import kotlinx.coroutines.Dispatchers
@@ -58,9 +61,14 @@ data class AppUiState(
     val orbPermitted: Boolean = false,
     val a11yReady: Boolean = false,
     val autoRead: Boolean = false,
+    val automation: AutomationConfig = AutomationConfig(),
+    val searchConfig: SearchConfig = SearchConfig(),
+    val readWhitelist: Map<String, Boolean> = ReadWhitelistDefaults.defaultEnabledMap(),
+    val hasSecureWritePerm: Boolean = false,
     val noteSync: NoteSyncConfig = NoteSyncConfig(),
     val zhihuCookie: String = "",
     val xhsCookie: String = "",
+    val biliCookie: String = "",
     val parseEndpoint: String = "",
     val radarByApp: List<RadarRow> = emptyList(),
     val radarByAuthor: List<RadarRow> = emptyList(),
@@ -133,9 +141,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 orbPermitted = FloatingOrbService.canOverlay(ctx),
                 a11yReady = ReadAccessibilityService.isEnabled(ctx),
                 autoRead = SettingsStore.isAutoReadEnabled(ctx),
+                automation = SettingsStore.automation(ctx),
+                searchConfig = SettingsStore.searchConfig(ctx),
+                readWhitelist = SettingsStore.readWhitelist(ctx),
+                hasSecureWritePerm = ReadAccessibilityService.hasWriteSecureSettings(ctx),
                 noteSync = SettingsStore.noteSync(ctx),
                 zhihuCookie = SettingsStore.zhihuCookie(ctx),
                 xhsCookie = SettingsStore.xhsCookie(ctx),
+                biliCookie = SettingsStore.biliCookie(ctx),
                 parseEndpoint = SettingsStore.parseEndpoint(ctx),
                 radarByApp = radarApp,
                 radarByAuthor = radarAuthor
@@ -147,7 +160,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _ui.value = _ui.value.copy(
             orbRunning = FloatingOrbService.instance != null,
             orbPermitted = FloatingOrbService.canOverlay(ctx),
-            a11yReady = ReadAccessibilityService.isEnabled(ctx)
+            a11yReady = ReadAccessibilityService.isEnabled(ctx),
+            hasSecureWritePerm = ReadAccessibilityService.hasWriteSecureSettings(ctx)
         )
     }
 
@@ -362,10 +376,77 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoRead(enabled: Boolean) = SettingsStore.setAutoReadEnabled(ctx, enabled)
-    fun saveCookiesAndEndpoint(endpoint: String, zhihu: String, xhs: String) {
+
+    fun toggleAutopilot(enable: Boolean) {
+        SettingsStore.applyAutopilot(ctx, enable)
+        if (enable) {
+            if (FloatingOrbService.canOverlay(ctx) && FloatingOrbService.instance == null) {
+                runCatching { ctx.startService(Intent(ctx, FloatingOrbService::class.java)) }
+            }
+            if (!ReadAccessibilityService.isEnabled(ctx)) {
+                ReadAccessibilityService.autoToggle(ctx, true)
+            }
+            val a11yOk = ReadAccessibilityService.isEnabled(ctx)
+            showToast(if (a11yOk) "已进入无人驾驶" else "已进入无人驾驶（请在系统开启一次无障碍）")
+        } else {
+            showToast("已切回手动驾驶")
+        }
+        refreshRuntimeStatus()
+    }
+
+    fun setAutoOrbOnLaunch(enabled: Boolean) {
+        SettingsStore.saveAutomation(ctx, SettingsStore.automation(ctx).copy(autoOrbOnLaunch = enabled))
+        if (enabled && FloatingOrbService.canOverlay(ctx) && FloatingOrbService.instance == null) {
+            SettingsStore.setOrbDismissed(ctx, false)
+            runCatching { ctx.startService(Intent(ctx, FloatingOrbService::class.java)) }
+        }
+        refreshRuntimeStatus()
+    }
+
+    fun setAutoReadOnLaunch(enabled: Boolean) {
+        SettingsStore.saveAutomation(ctx, SettingsStore.automation(ctx).copy(autoReadOnLaunch = enabled))
+        if (enabled) {
+            SettingsStore.setAutoReadEnabled(ctx, true)
+            if (!ReadAccessibilityService.isEnabled(ctx)) {
+                ReadAccessibilityService.autoToggle(ctx, true)
+            }
+        }
+        refreshRuntimeStatus()
+    }
+
+    fun setAutoSelectSkill(enabled: Boolean) {
+        val cur = SettingsStore.automation(ctx)
+        SettingsStore.saveAutomation(ctx, cur.copy(autoSelectSkill = enabled, autopilotEnabled = if (!enabled) false else cur.autopilotEnabled))
+    }
+
+    fun setAutoSelectRubric(enabled: Boolean) {
+        val cur = SettingsStore.automation(ctx)
+        SettingsStore.saveAutomation(ctx, cur.copy(autoSelectRubric = enabled, autopilotEnabled = if (!enabled) false else cur.autopilotEnabled))
+    }
+
+    fun setAutoFactCheck(enabled: Boolean) {
+        val cur = SettingsStore.automation(ctx)
+        SettingsStore.saveAutomation(ctx, cur.copy(autoFactCheck = enabled))
+    }
+
+    fun saveSearchConfig(cfg: SearchConfig) {
+        SettingsStore.saveSearchConfig(ctx, cfg)
+        val cur = SettingsStore.automation(ctx)
+        if (cur.autoFactCheck != cfg.autoFactCheck) {
+            SettingsStore.saveAutomation(ctx, cur.copy(autoFactCheck = cfg.autoFactCheck))
+        }
+        showToast("已保存联网核查配置")
+    }
+
+    fun setReadWhitelistApp(pkg: String, enabled: Boolean) {
+        SettingsStore.setReadWhitelistApp(ctx, pkg, enabled)
+    }
+
+    fun saveCookiesAndEndpoint(endpoint: String, zhihu: String, xhs: String, bili: String = "") {
         SettingsStore.setParseEndpoint(ctx, endpoint)
         SettingsStore.setZhihuCookie(ctx, zhihu)
         SettingsStore.setXhsCookie(ctx, xhs)
+        SettingsStore.setBiliCookie(ctx, bili)
         showToast("已保存解析配置")
     }
 
