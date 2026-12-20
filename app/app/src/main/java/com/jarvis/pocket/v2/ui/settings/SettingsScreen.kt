@@ -24,16 +24,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ControlCamera
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
@@ -60,8 +63,11 @@ import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import com.jarvis.pocket.v2.domain.vision.VisionPresets
 import com.jarvis.pocket.v2.ui.AppUiState
 import com.jarvis.pocket.v2.ui.AppViewModel
@@ -87,6 +93,8 @@ fun SettingsScreen(
     var showModelsDialog by remember { mutableStateOf(false) }
     var editingPreset by remember { mutableStateOf<ModelPreset?>(null) }
     var showVisionDialog by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var showWhitelistDialog by remember { mutableStateOf(false) }
     var showOrbStyleDialog by remember { mutableStateOf(false) }
     var showCookieDialog by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
@@ -170,6 +178,20 @@ fun SettingsScreen(
                     value = visionValue,
                     onClick = { showVisionDialog = true }
                 )
+                HairlineDivider()
+                val searchValue = when (ui.searchConfig.kind) {
+                    SearchProviderKind.NONE -> "未配置"
+                    SearchProviderKind.TAVILY -> "Tavily"
+                    SearchProviderKind.BOCHA -> "博查"
+                    SearchProviderKind.CUSTOM -> "自定义"
+                }
+                SettingRow(
+                    icon = Icons.Rounded.FactCheck,
+                    title = "联网事实核查",
+                    value = searchValue,
+                    accentValue = ui.searchConfig.isReady,
+                    onClick = { showSearchDialog = true }
+                )
             }
         }
 
@@ -213,7 +235,29 @@ fun SettingsScreen(
                     onClick = { vm.setAutoRead(!ui.autoRead) }
                 )
                 HairlineDivider()
-                val cookieReady = ui.zhihuCookie.isNotBlank() || ui.xhsCookie.isNotBlank() || ui.parseEndpoint.isNotBlank()
+                SettingRow(
+                    icon = Icons.Rounded.PlayCircleOutline,
+                    title = "启动自动弹悬浮球",
+                    value = if (ui.automation.autoOrbOnLaunch) "开启" else "关闭",
+                    onClick = { vm.setAutoOrbOnLaunch(!ui.automation.autoOrbOnLaunch) }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.AccessibilityNew,
+                    title = "启动自动开读屏",
+                    value = if (ui.automation.autoReadOnLaunch) "开启" else "关闭",
+                    onClick = { vm.setAutoReadOnLaunch(!ui.automation.autoReadOnLaunch) }
+                )
+                HairlineDivider()
+                val wlEnabledCount = ReadWhitelistDefaults.RULES.count { ui.readWhitelist[it.pkg] == true }
+                SettingRow(
+                    icon = Icons.Rounded.Checklist,
+                    title = "自动读屏白名单",
+                    value = "$wlEnabledCount/${ReadWhitelistDefaults.RULES.size} 个应用",
+                    onClick = { showWhitelistDialog = true }
+                )
+                HairlineDivider()
+                val cookieReady = ui.zhihuCookie.isNotBlank() || ui.xhsCookie.isNotBlank() || ui.biliCookie.isNotBlank() || ui.parseEndpoint.isNotBlank()
                 SettingRow(
                     icon = Icons.Rounded.Link,
                     title = "Cookie 与远端解析",
@@ -441,23 +485,116 @@ fun SettingsScreen(
         var ep by remember { mutableStateOf(ui.parseEndpoint) }
         var zk by remember { mutableStateOf(ui.zhihuCookie) }
         var xk by remember { mutableStateOf(ui.xhsCookie) }
+        var bk by remember { mutableStateOf(ui.biliCookie) }
         AlertDialog(
             onDismissRequest = { showCookieDialog = false },
             title = { Text("Cookie 与远端解析") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(ep, { ep = it }, label = { Text("远端解析端点 (可选)") }, singleLine = true)
                     OutlinedTextField(zk, { zk = it }, label = { Text("知乎 Cookie") }, maxLines = 3)
                     OutlinedTextField(xk, { xk = it }, label = { Text("小红书 Cookie") }, maxLines = 3)
+                    OutlinedTextField(bk, { bk = it }, label = { Text("B站 Cookie (选填字幕)") }, maxLines = 3)
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    vm.saveCookiesAndEndpoint(ep, zk, xk)
+                    vm.saveCookiesAndEndpoint(ep, zk, xk, bk)
                     showCookieDialog = false
                 }) { Text("保存") }
             },
             dismissButton = { TextButton(onClick = { showCookieDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (showSearchDialog) {
+        var kind by remember { mutableStateOf(ui.searchConfig.kind) }
+        var baseUrl by remember { mutableStateOf(ui.searchConfig.baseUrl) }
+        var apiKey by remember { mutableStateOf(ui.searchConfig.apiKey) }
+        var autoCheck by remember { mutableStateOf(ui.searchConfig.autoFactCheck || ui.automation.autoFactCheck) }
+        AlertDialog(
+            onDismissRequest = { showSearchDialog = false },
+            title = { Text("联网事实核查") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchProviderKind.entries.forEach { k ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { kind = k }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = kind == k, onClick = { kind = k })
+                            Column {
+                                Text(k.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(k.badge, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            }
+                        }
+                    }
+                    if (kind == SearchProviderKind.CUSTOM) {
+                        OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("搜索接口 URL") }, singleLine = true)
+                    }
+                    if (kind != SearchProviderKind.NONE) {
+                        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API Key") }, singleLine = true)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("科普/新闻自动核查", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = autoCheck, onCheckedChange = { autoCheck = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveSearchConfig(SearchConfig(kind, baseUrl, apiKey, autoCheck))
+                    showSearchDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showSearchDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (showWhitelistDialog) {
+        AlertDialog(
+            onDismissRequest = { showWhitelistDialog = false },
+            title = { Text("自动读屏白名单") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReadWhitelistDefaults.RULES.forEach { rule ->
+                        val checked = ui.readWhitelist[rule.pkg] == true
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(rule.name, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                                if (rule.note.isNotBlank()) {
+                                    Text(rule.note, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                                }
+                            }
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = { vm.setReadWhitelistApp(rule.pkg, it) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    HairlineDivider()
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "硬性隐私黑名单：微信聊天/支付/朋友圈、密码与输入框、手机号/身份证/银行卡号。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showWhitelistDialog = false }) { Text("完成") } }
         )
     }
 

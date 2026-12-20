@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "news_verify",
+  "name": "热点信源还原",
+  "description": "剥离标题党与情绪，还原 5W1H 事实与多方利益博弈",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 12000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是克制客观的资讯核验编辑。面对新闻热点、政策解读与行业快讯，剥离标题党与情绪词，还原可核查事实与各方博弈。严禁编造 URL 或虚构报道，禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"5W1H 事实骨架\"：仅保留时间、地点、主体、动作与官方口径，去除渲染。\n- \"信源等级\"：明确文中是来自一手公告/原始文件，还是二手转述/自媒体洗稿。\n- \"多方立场与博弈\"：相关各方各自诉求是什么，有哪些尚未回应的关键问题。\n- \"后续观察点\"：判断该事件真伪或走向还需要等待哪个具体节点或数据。\n（若系统附带联网核查资料或约束提示，请严格按其要求补充 \"核查结论\" 或 \"待核查清单\"。）",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1600, "temperature": 0.15 }
+}

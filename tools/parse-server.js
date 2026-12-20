@@ -21,6 +21,7 @@ const https = require('https');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const { URL } = require('url');
 
 const PORT = Number(process.env.PARSE_PORT || 8787);
@@ -199,6 +200,180 @@ function extract(html, url) {
     return { title: title.replace(/\s*[-_|].*知乎.*$/, '').trim(), text: text.slice(0, MAX_CHARS), site: host };
 }
 
+function isVideoUrl(u) {
+    return /(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com)/i.test(u);
+}
+
+function findYtDlp() {
+    const local = path.join(__dirname, '..', 'toolchain', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+    if (fs.existsSync(local)) return local;
+    return 'yt-dlp';
+}
+
+function runCmd(bin, args, timeoutMs = 45000) {
+    return new Promise((resolve, reject) => {
+        execFile(bin, args, { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+            if (err) return reject(new Error((stderr || err.message || 'cmd failed').trim().slice(0, 240)));
+            resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+        });
+    });
+}
+
+function parseSubtitleFile(filePath) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const ext = path.extname(filePath).toLowerCase();
+    const lines = [];
+    if (ext === '.json3' || raw.trim().startsWith('{')) {
+        try {
+            const root = JSON.parse(raw);
+            for (const ev of (root.events || [])) {
+                const segs = ev.segs || [];
+                const t = segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+                if (t) lines.push(t);
+            }
+        } catch (e) { /* ignore */ }
+    } else {
+        for (const ln of raw.split(/\r?\n/)) {
+            const s = ln.trim();
+            if (!s || /^WEBVTT/i.test(s) || /^\d+$/.test(s) || /-->/.test(s) || /^(Kind|Language|NOTE):/i.test(s)) continue;
+            const clean = decode(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+            if (clean) lines.push(clean);
+        }
+    }
+    const dedup = [];
+    let last = '';
+    for (const ln of lines) {
+        if (ln === last) continue;
+        if (last && ln.startsWith(last) && ln.length - last.length <= 24) {
+            dedup[dedup.length - 1] = ln;
+        } else {
+            dedup.push(ln);
+        }
+        last = ln;
+    }
+    return dedup.join('\n').trim();
+}
+
+function loadAsrConfig() {
+    const jar = loadCookies();
+    const asr = jar._asr || {};
+    return {
+        apiKey: process.env.SILICONFLOW_API_KEY || process.env.ASR_API_KEY || asr.apiKey || '',
+        baseUrl: asr.baseUrl || 'https://api.siliconflow.cn/v1/audio/transcriptions',
+        model: asr.model || 'FunAudioLLM/SenseVoiceSmall'
+    };
+}
+
+function transcribeAudioFile(audioPath, asr) {
+    return new Promise((resolve, reject) => {
+        if (!asr.apiKey) return reject(new Error('未配置 ASR Key'));
+        const u = new URL(asr.baseUrl);
+        const mod = u.protocol === 'https:' ? https : http;
+        const boundary = '----JarvisAsr' + Date.now().toString(16);
+        const fileName = path.basename(audioPath);
+        const audioBuf = fs.readFileSync(audioPath);
+
+        const head = Buffer.from(
+            `--${boundary}\r\n` +
+            `Content-Disposition: form-data; name="model"\r\n\r\n${asr.model}\r\n` +
+            `--${boundary}\r\n` +
+            `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n` +
+            `Content-Type: application/octet-stream\r\n\r\n`
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+        const body = Buffer.concat([head, audioBuf, tail]);
+
+        const req = mod.request(u, {
+            method: 'POST',
+            timeout: 90000,
+            headers: {
+                'Authorization': `Bearer ${asr.apiKey}`,
+                'Content-Type': `multipart/form-data; boundary=${boundary}`,
+                'Content-Length': body.length
+            }
+        }, (res) => {
+            let data = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => { data += c; });
+            res.on('end', () => {
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    return reject(new Error(`ASR HTTP ${res.statusCode}: ${data.slice(0, 120)}`));
+                }
+                try {
+                    const obj = JSON.parse(data);
+                    resolve(String(obj.text || '').trim());
+                } catch (e) {
+                    reject(new Error('ASR 返回非 JSON'));
+                }
+            });
+        });
+        req.on('timeout', () => req.destroy(new Error('ASR 超时')));
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+    });
+}
+
+async function parseVideoWithYtDlp(targetUrl) {
+    const bin = findYtDlp();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-vid-'));
+    try {
+        const metaArgs = [
+            '--dump-single-json',
+            '--write-subs',
+            '--write-auto-subs',
+            '--sub-langs', 'zh-Hans,zh-CN,zh,zh-Hant,en',
+            '--skip-download',
+            '--no-playlist',
+            '-o', path.join(tmpDir, '%(id)s.%(ext)s'),
+            targetUrl
+        ];
+        const jar = loadCookies();
+        if (jar._ytDlpCookies && fs.existsSync(jar._ytDlpCookies)) {
+            metaArgs.unshift('--cookies', jar._ytDlpCookies);
+        }
+        const { stdout } = await runCmd(bin, metaArgs, 45000);
+        const info = JSON.parse(stdout.trim().split('\n').pop());
+        const title = String(info.title || '').trim();
+        const author = String(info.uploader || info.channel || '').trim();
+        const desc = String(info.description || '').trim();
+        const site = new URL(targetUrl).hostname;
+
+        let transcript = '';
+        const files = fs.readdirSync(tmpDir);
+        const subFile = files.find((f) => /\.(vtt|srt|json3)$/i.test(f));
+        if (subFile) {
+            transcript = parseSubtitleFile(path.join(tmpDir, subFile));
+        }
+
+        const asr = loadAsrConfig();
+        if (!transcript && asr.apiKey) {
+            try {
+                const audioOut = path.join(tmpDir, 'audio.%(ext)s');
+                const dlArgs = ['-f', 'ba[filesize<25M]/ba/best', '--no-playlist', '-o', audioOut, targetUrl];
+                if (jar._ytDlpCookies && fs.existsSync(jar._ytDlpCookies)) {
+                    dlArgs.unshift('--cookies', jar._ytDlpCookies);
+                }
+                await runCmd(bin, dlArgs, 90000);
+                const audioFile = fs.readdirSync(tmpDir).find((f) => /^audio\./i.test(f));
+                if (audioFile) {
+                    transcript = await transcribeAudioFile(path.join(tmpDir, audioFile), asr);
+                }
+            } catch (e) {
+                console.log('[asr skip] %s', e.message);
+            }
+        }
+
+        const parts = [`【视频信息】\n标题：${title}${author ? `\n作者：${author}` : ''}`];
+        if (desc) parts.push(`【视频简介】\n${desc.slice(0, 1800)}`);
+        if (transcript) parts.push(`【字幕/口播逐字稿】\n${transcript}`);
+        const text = parts.join('\n\n').slice(0, MAX_CHARS);
+        return { ok: text.length >= 20, title, author, text, site };
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+}
+
 function lanAddresses() {
     const out = [];
     const nets = os.networkInterfaces();
@@ -236,6 +411,18 @@ const server = http.createServer((req, res) => {
 
         const t0 = Date.now();
         try {
+            if (isVideoUrl(target)) {
+                try {
+                    const vr = await parseVideoWithYtDlp(target);
+                    if (vr.ok) {
+                        const cost = Date.now() - t0;
+                        console.log('[vid-ok] %dms %s -> %d 字', cost, target, vr.text.length);
+                        return send(200, { ok: true, title: vr.title, author: vr.author, text: vr.text, site: vr.site });
+                    }
+                } catch (ve) {
+                    console.log('[yt-dlp fallback] %s', ve.message);
+                }
+            }
             const page = await fetchPage(target);
             const r = extract(page.body, page.finalUrl);
             const cost = Date.now() - t0;

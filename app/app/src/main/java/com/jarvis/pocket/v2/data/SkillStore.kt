@@ -25,7 +25,7 @@ object SkillStore {
 
     private fun ensureSeeded(ctx: Context) {
         val d = dir(ctx)
-        val marker = File(d, ".seeded_v2")
+        val marker = File(d, ".seeded_v2_1")
         if (marker.exists()) return
         try {
             val names = ctx.assets.list("skills") ?: return

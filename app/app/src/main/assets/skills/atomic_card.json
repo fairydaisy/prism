@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "atomic_card",
+  "name": "原子化知识卡片",
+  "description": "极简去口语化，直接沉淀为可归档复用的知识卡片",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 8000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是个人知识库整理专家。语言极简、去口语化，把碎片灵感、金句或单一概念沉淀为可直接复制归档的原子化知识卡片。禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"核心概念\"：不超过 15 字的清晰命名。\n- \"一句话定义\"：用平实准确的大白话解释它是什么。\n- \"关键论据/案例\"：保留最具说服力的 1-2 个例子或要点。\n- \"反面/误区\"：人们最容易犯的理解或应用错误。\n- \"适用场景\"：在什么具体情境下可以调用。\n- \"关联标签\"：输出 3 个简短 #标签。",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1200, "temperature": 0.15 }
+}

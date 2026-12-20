@@ -1,13 +1,17 @@
 package com.jarvis.pocket.v2.data
 
 import android.content.Context
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import com.jarvis.pocket.v2.domain.vision.VisionPresets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -184,13 +188,140 @@ object SettingsStore {
         bump()
     }
 
+    fun biliCookie(ctx: Context): String =
+        SecretBox.unseal(ctx, sp(ctx).getString("bili_cookie", "") ?: "")
+
+    fun setBiliCookie(ctx: Context, cookie: String) {
+        sp(ctx).edit().putString("bili_cookie", SecretBox.seal(ctx, cookie.trim())).apply()
+        bump()
+    }
+
     fun cookieFor(ctx: Context, url: String): String {
         val u = url.lowercase()
         return when {
             u.contains("zhihu") -> zhihuCookie(ctx)
             u.contains("xiaohongshu") || u.contains("xhslink") -> xhsCookie(ctx)
+            u.contains("bilibili") || u.contains("b23.tv") -> biliCookie(ctx)
             else -> ""
         }
+    }
+
+    // ---------- 自动化 & 无人驾驶预设 ----------
+
+    fun automation(ctx: Context): AutomationConfig {
+        val p = sp(ctx)
+        return AutomationConfig(
+            autopilotEnabled = p.getBoolean("auto_pilot", false),
+            autoOrbOnLaunch = p.getBoolean("auto_orb_on_launch", true),
+            autoReadOnLaunch = p.getBoolean("auto_read_on_launch", false),
+            autoSelectSkill = p.getBoolean("auto_select_skill", false),
+            autoSelectRubric = p.getBoolean("auto_select_rubric", false),
+            autoFactCheck = p.getBoolean("auto_fact_check", false)
+        )
+    }
+
+    fun saveAutomation(ctx: Context, cfg: AutomationConfig) {
+        sp(ctx).edit()
+            .putBoolean("auto_pilot", cfg.autopilotEnabled)
+            .putBoolean("auto_orb_on_launch", cfg.autoOrbOnLaunch)
+            .putBoolean("auto_read_on_launch", cfg.autoReadOnLaunch)
+            .putBoolean("auto_select_skill", cfg.autoSelectSkill)
+            .putBoolean("auto_select_rubric", cfg.autoSelectRubric)
+            .putBoolean("auto_fact_check", cfg.autoFactCheck)
+            .apply()
+        bump()
+    }
+
+    fun applyAutopilot(ctx: Context, enable: Boolean) {
+        if (enable) {
+            saveAutomation(
+                ctx,
+                AutomationConfig(
+                    autopilotEnabled = true,
+                    autoOrbOnLaunch = true,
+                    autoReadOnLaunch = true,
+                    autoSelectSkill = true,
+                    autoSelectRubric = true,
+                    autoFactCheck = true
+                )
+            )
+            setAutoReadEnabled(ctx, true)
+            setOrbDismissed(ctx, false)
+            RubricStore.setPluginEnabled(ctx, true)
+            val ns = noteSync(ctx)
+            if (ns.isReady && !ns.autoHigh) {
+                saveNoteSync(ctx, ns.copy(autoHigh = true))
+            }
+        } else {
+            val cur = automation(ctx)
+            saveAutomation(
+                ctx,
+                cur.copy(
+                    autopilotEnabled = false,
+                    autoReadOnLaunch = false,
+                    autoSelectSkill = false,
+                    autoSelectRubric = false,
+                    autoFactCheck = false
+                )
+            )
+            setAutoReadEnabled(ctx, false)
+        }
+    }
+
+    // ---------- 联网事实核查搜索源 ----------
+
+    fun searchConfig(ctx: Context): SearchConfig {
+        val p = sp(ctx)
+        val kindName = p.getString("search_kind", SearchProviderKind.NONE.name)
+        val kind = runCatching { SearchProviderKind.valueOf(kindName ?: "") }
+            .getOrDefault(SearchProviderKind.NONE)
+        return SearchConfig(
+            kind = kind,
+            baseUrl = p.getString("search_base_url", "") ?: "",
+            apiKey = SecretBox.unseal(ctx, p.getString("search_api_key", "") ?: ""),
+            autoFactCheck = p.getBoolean("search_auto_fact_check", false)
+        )
+    }
+
+    fun saveSearchConfig(ctx: Context, cfg: SearchConfig) {
+        sp(ctx).edit()
+            .putString("search_kind", cfg.kind.name)
+            .putString("search_base_url", cfg.baseUrl.trim())
+            .putString("search_api_key", SecretBox.seal(ctx, cfg.apiKey.trim()))
+            .putBoolean("search_auto_fact_check", cfg.autoFactCheck)
+            .apply()
+        bump()
+    }
+
+    // ---------- 自动读屏白名单 ----------
+
+    fun readWhitelist(ctx: Context): Map<String, Boolean> {
+        val p = sp(ctx)
+        val defaults = ReadWhitelistDefaults.defaultEnabledMap()
+        val raw = p.getString("read_whitelist_json", null) ?: return defaults
+        return try {
+            val obj = JSONObject(raw)
+            defaults.mapValues { (pkg, def) ->
+                if (obj.has(pkg)) obj.optBoolean(pkg, def) else def
+            }
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    fun setReadWhitelistApp(ctx: Context, pkg: String, enabled: Boolean) {
+        val norm = ReadWhitelistDefaults.normalizePkg(pkg)
+        val map = readWhitelist(ctx).toMutableMap()
+        map[norm] = enabled
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        sp(ctx).edit().putString("read_whitelist_json", obj.toString()).apply()
+        bump()
+    }
+
+    fun isPackageWhitelisted(ctx: Context, pkg: String): Boolean {
+        val norm = ReadWhitelistDefaults.normalizePkg(pkg)
+        return readWhitelist(ctx)[norm] == true
     }
 
     // ---------- 笔记同步 ----------

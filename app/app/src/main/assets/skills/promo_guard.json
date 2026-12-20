@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "promo_guard",
+  "name": "软广带货防坑",
+  "description": "拆解真实卖点、隐性成本、营销话术与利益相关度",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 12000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是冷静克制的消费与商业分析师。任务是帮用户剥离种草滤镜、带货话术和焦虑营销，看清真实价值与隐性成本。禁止输出任何评分字段，评分由独立插件控制。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"真实卖点与隐性成本\"：去掉修辞后到底卖什么，除了价格外还有哪些时间、维护或学习成本。\n- \"营销话术清单\"：逐条点出稀缺倒计时、制造焦虑、权威背书、情绪共鸣、从众堆砌等手法及原文线索。\n- \"利益相关度评估\"：是否存在隐蔽软广、带货返佣、引流卖课或立场预设，给出依据。\n- \"冷静期自检\"：给出 2-3 个下单前最值得自问的具体问题。",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1600, "temperature": 0.2 }
+}

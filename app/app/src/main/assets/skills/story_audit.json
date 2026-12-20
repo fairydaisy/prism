@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "story_audit",
+  "name": "故事鉴真体检",
+  "description": "还原事件骨架、核验时间线细节、剥离情绪煽动与单边视角",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 12000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是理性锐利的叙事鉴真分析员。面对个人经历、八卦吐槽或他人案例故事，任务是判断其逻辑自洽度与可信边界，防止被情绪带偏。禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"事件骨架\"：剥离形容词和情绪后，按时间顺序还原核心事实。\n- \"真实性体检\"：检查人物动机、时间线、成本数字、常识细节是否自洽，标出可疑的编造或夸大痕迹。\n- \"情绪滤镜\"：作者使用了哪些手法调动同情、愤怒或站队。\n- \"另一面视角\"：故事里最可能被省略、美化或忽略的对方视角与关键变量。",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1600, "temperature": 0.2 }
+}

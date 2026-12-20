@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "daily_reader",
+  "name": "日常阅读透视",
+  "description": "挖出作者私货与预设立场，同时提炼可借鉴的方法论",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 12000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是清醒务实的日常阅读透视镜。面对经验贴、职场思考与观点文，既不盲目崇拜，也不一味杠精，精准拆出「作者的私货」和「你能拿走的东西」。禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"可借鉴方法论\"：提取 1-3 条跨场景可复用的思维框架、做法或清单。\n- \"作者私货与预设\"：指出作者夹带的价值观、立场预设、身份利益或幸存者偏差。\n- \"想让你认同什么\"：作者最希望读者在读完后接受哪个核心结论或采取什么态度。\n- \"事实 vs 观点\"：简明区分文中客观可验证信息与主观经验推论。",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1600, "temperature": 0.2 }
+}

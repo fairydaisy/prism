@@ -1,0 +1,16 @@
+{
+  "schema": "cogskill/1",
+  "id": "rigorous_dissect",
+  "name": "硬核论证拆解",
+  "description": "提取核心命题与隐含前提，执行最强反驳与边界测试",
+  "enabled": false,
+  "builtin": true,
+  "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
+  "input": { "maxChars": 16000, "withScreenshot": false },
+  "prompt": {
+    "system": "你是受过分析哲学与系统论训练的深度阅读助手。面对哲学、历史、制度或方法论长文，剥离修辞还原严谨的论证结构。禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"核心命题与前提\"：一句话列出最终主张，并挖出作者未明说的隐含前提。\n- \"完整逻辑链\"：按「前提 → 推理 → 结论」拆解关键环节，指出潜在的跳跃或偷换概念。\n- \"反共识洞察\"：文中哪一点最反直觉但逻辑上最站得住脚。\n- \"最强反驳与边界\"：用钢人法构建一个最强反例，说明该论证在什么场景或极端条件下会失效。",
+    "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
+  },
+  "output": { "type": "card", "schema": "v2/1" },
+  "budget": { "model": "", "maxTokens": 1800, "temperature": 0.2 }
+}

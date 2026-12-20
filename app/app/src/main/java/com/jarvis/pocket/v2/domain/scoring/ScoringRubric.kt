@@ -73,6 +73,10 @@ object RubricPresets {
     const val ID_DAILY_BALANCED = "daily_balanced"
     const val ID_RIGOROUS_AUDIT = "rigorous_audit"
     const val ID_ANTI_HYPE = "anti_hype"
+    const val ID_STORY_CREDIBILITY = "story_credibility"
+    const val ID_SCIENCE_FACTCHECK = "science_factcheck"
+    const val ID_NEWS_SOURCE_VERIFY = "news_source_verify"
+    const val ID_ATOMIC_INSPIRATION = "atomic_inspiration"
 
     fun all(): List<ScoringRubric> = listOf(
         ScoringRubric(
@@ -137,6 +141,92 @@ object RubricPresets {
                 ScoreTier(60, "参考", TierTone.GOOD),
                 ScoreTier(42, "存疑", TierTone.NEUTRAL),
                 ScoreTier(0, "高风险", TierTone.LOW)
+            ),
+            builtIn = true
+        ),
+        ScoringRubric(
+            id = ID_STORY_CREDIBILITY,
+            name = "故事可信度体检",
+            description = "适用亲历、八卦与案例故事：聚焦时间线自洽、细节真实度与情绪煽动",
+            dimensions = listOf(
+                RubricDimension("D", "细节与时间线", "人物、时间、地点与成本细节是否具体可核对", 35),
+                RubricDimension("L", "逻辑与常识自洽", "事件推进与动机是否符合现实常识与利益逻辑", 25),
+                RubricDimension("M", "情绪中立度", "是否克制煽情、避免刻意制造愤怒或焦虑", 20),
+                RubricDimension("P", "视角客观性", "是否承认局限或保留对方视角而非单边叙事", 20)
+            ),
+            redFlagsEnabled = true,
+            redFlagList = listOf("编造痕迹", "时间线矛盾", "情绪煽动", "幸存者偏差", "单一视角", "绝对化断言"),
+            flagPenalty = 2,
+            flagCap = 3,
+            tiers = listOf(
+                ScoreTier(78, "较可信", TierTone.EXCELLENT),
+                ScoreTier(62, "待印证", TierTone.GOOD),
+                ScoreTier(44, "存疑", TierTone.NEUTRAL),
+                ScoreTier(0, "偏编造", TierTone.LOW)
+            ),
+            builtIn = true
+        ),
+        ScoringRubric(
+            id = ID_SCIENCE_FACTCHECK,
+            name = "科普严谨度审查",
+            description = "适用生物、心理、经济等科普内容：核验信源、机制准确性与因果边界",
+            dimensions = listOf(
+                RubricDimension("F", "事实与信源可靠", "核心数据与结论是否来自论文、官方统计或权威综述", 35),
+                RubricDimension("M", "机制解释准确", "底层原理是否表述清晰且无明显概念错位", 25),
+                RubricDimension("C", "因果与边界严谨", "是否区分相关与因果，并说明适用人群与限制条件", 25),
+                RubricDimension("R", "表达清晰度", "能否用准确通俗的语言传递复杂知识", 15)
+            ),
+            redFlagsEnabled = true,
+            redFlagList = listOf("伪科学", "无源权威", "相关当因果", "夸大效果", "断章取义", "以偏概全"),
+            flagPenalty = 3,
+            flagCap = 3,
+            tiers = listOf(
+                ScoreTier(80, "严谨", TierTone.EXCELLENT),
+                ScoreTier(64, "基本靠谱", TierTone.GOOD),
+                ScoreTier(45, "需复核", TierTone.NEUTRAL),
+                ScoreTier(0, "失实风险", TierTone.LOW)
+            ),
+            builtIn = true
+        ),
+        ScoringRubric(
+            id = ID_NEWS_SOURCE_VERIFY,
+            name = "资讯信源核验",
+            description = "适用新闻热点、政策解读与行业快讯：检查一手信源与事实评论分离度",
+            dimensions = listOf(
+                RubricDimension("S", "一手信源明确", "是否给出明确公告、原始文件或权威报道出处", 35),
+                RubricDimension("O", "事实与评论分离", "客观陈述与记者/博主主观解读是否界限分明", 30),
+                RubricDimension("B", "多方视角完整", "是否呈现相关各方的回应或关键反面信息", 20),
+                RubricDimension("T", "背景时效清晰", "是否交代前因后果、发布时间与影响范围", 15)
+            ),
+            redFlagsEnabled = true,
+            redFlagList = listOf("标题党", "二手洗稿", "情绪代替事实", "断章取义", "未证实传言"),
+            flagPenalty = 2,
+            flagCap = 3,
+            tiers = listOf(
+                ScoreTier(78, "信源扎实", TierTone.EXCELLENT),
+                ScoreTier(62, "基本可靠", TierTone.GOOD),
+                ScoreTier(44, "二手待核", TierTone.NEUTRAL),
+                ScoreTier(0, "易误导", TierTone.LOW)
+            ),
+            builtIn = true
+        ),
+        ScoringRubric(
+            id = ID_ATOMIC_INSPIRATION,
+            name = "灵感卡片收藏",
+            description = "适用短摘录、工具清单与金句碎片：重凝练度与跨场景迁移复用价值",
+            dimensions = listOf(
+                RubricDimension("C", "凝练度与密度", "是否简短精准、信息浓缩无冗余铺垫", 35),
+                RubricDimension("U", "迁移复用价值", "能否直接沉淀为笔记或复用到日常工作决策", 35),
+                RubricDimension("I", "启发与反直觉", "是否带来新的命名、框架或视角切换", 30)
+            ),
+            redFlagsEnabled = false,
+            flagPenalty = 0,
+            flagCap = 0,
+            tiers = listOf(
+                ScoreTier(80, "珍藏", TierTone.EXCELLENT),
+                ScoreTier(65, "值得存", TierTone.GOOD),
+                ScoreTier(45, "备查", TierTone.NEUTRAL),
+                ScoreTier(0, "一般", TierTone.LOW)
             ),
             builtIn = true
         )

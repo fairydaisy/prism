@@ -31,7 +31,8 @@ object DedupeEngine {
         "utm_oi", "utm_psn", "utm_division", "share_code", "xsec_token", "xsec_source",
         "source", "from", "isappinstalled", "scene", "subscene", "clicktime", "enterid",
         "vd_source", "spm_id_from", "from_source", "share_from", "share_tag", "sessionid",
-        "poc_token", "hybrid_search_source", "hybrid_search_extra"
+        "poc_token", "hybrid_search_source", "hybrid_search_extra",
+        "si", "pp", "feature", "share_medium", "share_plat", "buvid", "unique_k", "bbid"
     )
 
     private val keepParams = setOf(
@@ -49,8 +50,18 @@ object DedupeEngine {
             var path = (u.rawPath ?: "").trimEnd('/')
             if (path.isEmpty()) path = "/"
 
-            // 知乎移动站与 PC 站归一化到统一路径
-            val normHost = if (host == "m.zhihu.com") "zhihu.com" else host
+            // 知乎 / YouTube / B站移动与短链统一规范化
+            val normHost = when (host) {
+                "m.zhihu.com" -> "zhihu.com"
+                "m.youtube.com" -> "youtube.com"
+                "m.bilibili.com" -> "bilibili.com"
+                else -> host
+            }
+
+            if (normHost == "youtu.be" && path.length > 1) {
+                val vid = path.removePrefix("/").substringBefore('/')
+                if (vid.isNotBlank()) return "youtube.com/watch?v=$vid"
+            }
 
             val query = u.rawQuery.orEmpty()
             val keptQuery = if (query.isBlank()) "" else {

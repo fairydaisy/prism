@@ -6,6 +6,7 @@ import com.jarvis.pocket.v2.domain.importer.ImportedV1Bundle
 import com.jarvis.pocket.v2.domain.importer.V1ConfigImporter
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.DuplicateHit
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
 import com.jarvis.pocket.v2.domain.model.ModelPreset
@@ -17,8 +18,11 @@ import com.jarvis.pocket.v2.domain.pipeline.PipelinePorts
 import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.scoring.TierTone
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchEvidence
 import com.jarvis.pocket.v2.net.LinkFetcher
 import com.jarvis.pocket.v2.net.LlmClient
+import com.jarvis.pocket.v2.net.WebSearchClient
 import com.jarvis.pocket.v2.util.Logx
 import com.jarvis.pocket.v2.util.NoteSyncClient
 import com.jarvis.pocket.v2.util.OcrEngine
@@ -37,6 +41,11 @@ object PipelineHost {
             override fun effectiveVision(): EffectiveVisionEndpoint? = SettingsStore.effectiveVision(appCtx)
             override fun scoringPluginState(): ScoringPluginState = RubricStore.pluginState(appCtx)
             override fun activeRubric(): ScoringRubric = RubricStore.activeRubric(appCtx)
+            override fun loadRubrics(): List<ScoringRubric> = RubricStore.all(appCtx)
+            override fun automationConfig(): AutomationConfig = SettingsStore.automation(appCtx)
+            override fun searchConfig(): SearchConfig = SettingsStore.searchConfig(appCtx)
+            override fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> =
+                WebSearchClient.search(query, config)
             override fun ocrImages(mediaPaths: List<String>): String = OcrEngine.recognizeBatch(appCtx, mediaPaths)
             override fun resolveLink(url: String): ParsedPage =
                 LinkFetcher.parse(url, SettingsStore.parseEndpoint(appCtx), SettingsStore.cookieFor(appCtx, url))
@@ -200,6 +209,25 @@ object PipelineHost {
                 .put("endpoint", SettingsStore.parseEndpoint(ctx))
                 .put("zhihuCookie", if (includeSecrets) SettingsStore.zhihuCookie(ctx) else "")
                 .put("xhsCookie", if (includeSecrets) SettingsStore.xhsCookie(ctx) else "")
+                .put("biliCookie", if (includeSecrets) SettingsStore.biliCookie(ctx) else "")
+        )
+        val auto = SettingsStore.automation(ctx)
+        root.put(
+            "automation", JSONObject()
+                .put("autopilotEnabled", auto.autopilotEnabled)
+                .put("autoOrbOnLaunch", auto.autoOrbOnLaunch)
+                .put("autoReadOnLaunch", auto.autoReadOnLaunch)
+                .put("autoSelectSkill", auto.autoSelectSkill)
+                .put("autoSelectRubric", auto.autoSelectRubric)
+                .put("autoFactCheck", auto.autoFactCheck)
+        )
+        val sr = SettingsStore.searchConfig(ctx)
+        root.put(
+            "search", JSONObject()
+                .put("kind", sr.kind.name)
+                .put("baseUrl", sr.baseUrl)
+                .put("apiKey", if (includeSecrets) sr.apiKey else "")
+                .put("autoFactCheck", sr.autoFactCheck)
         )
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)

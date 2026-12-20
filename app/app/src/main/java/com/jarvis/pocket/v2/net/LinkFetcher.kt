@@ -1,8 +1,12 @@
 package com.jarvis.pocket.v2.net
 
+import com.jarvis.pocket.v2.domain.net.BilibiliParser
+import com.jarvis.pocket.v2.domain.net.DouyinParser
 import com.jarvis.pocket.v2.domain.net.HtmlUtils
 import com.jarvis.pocket.v2.domain.net.ParsedPage
 import com.jarvis.pocket.v2.domain.net.SiteAdapterRegistry
+import com.jarvis.pocket.v2.domain.net.VideoTextComposer
+import com.jarvis.pocket.v2.domain.net.YouTubeParser
 import com.jarvis.pocket.v2.util.Logx
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -29,6 +33,17 @@ object LinkFetcher {
             tryRemote(url, endpoint, timeoutMs)?.let { if (it.ok) return it }
         }
 
+        // 原生端侧视频解析（B站 / YouTube / 抖音）
+        if (BilibiliParser.isBilibiliUrl(url)) {
+            fetchBilibiliVideo(url, userCookie)?.let { return it }
+        }
+        if (YouTubeParser.isYouTubeUrl(url)) {
+            fetchYouTubeVideo(url)?.let { return it }
+        }
+        if (DouyinParser.isDouyinUrl(url)) {
+            fetchDouyinVideo(url)?.let { return it }
+        }
+
         var finalUrl = url
         var html = ""
         var lastErr: Exception? = null
@@ -52,6 +67,157 @@ object LinkFetcher {
             return ParsedPage("", "", HtmlUtils.siteOf(url), false, describe(lastErr), url)
         }
         return SiteAdapterRegistry.parseHtml(html, url, finalUrl, HtmlUtils.siteOf(finalUrl), MAX_CHARS)
+    }
+
+    private fun fetchBilibiliVideo(rawUrl: String, userCookie: String): ParsedPage? {
+        return try {
+            var resolvedUrl = rawUrl
+            if (resolvedUrl.contains("b23.tv", ignoreCase = true)) {
+                resolvedUrl = resolveFinalUrl(resolvedUrl, UA_MOBILE) ?: resolvedUrl
+            }
+            val bvid = BilibiliParser.extractBvid(resolvedUrl)
+            val aid = BilibiliParser.extractAid(resolvedUrl)
+            val viewApi = when {
+                bvid.isNotBlank() -> "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
+                aid > 0L -> "https://api.bilibili.com/x/web-interface/view?aid=$aid"
+                else -> return null
+            }
+            val viewJson = fetchTextSimple(viewApi, UA_DESKTOP, userCookie, "https://www.bilibili.com/")
+            val info = BilibiliParser.parseViewApiJson(viewJson) ?: return null
+
+            var transcript = ""
+            if (info.cid > 0L && info.bvid.isNotBlank()) {
+                val playerUrls = listOf(
+                    "https://api.bilibili.com/x/player/wbi/v2?bvid=${info.bvid}&cid=${info.cid}",
+                    "https://api.bilibili.com/x/player/v2?bvid=${info.bvid}&cid=${info.cid}"
+                )
+                for (pu in playerUrls) {
+                    val subUrl = runCatching {
+                        val pj = fetchTextSimple(pu, UA_DESKTOP, userCookie, "https://www.bilibili.com/")
+                        BilibiliParser.extractSubtitleUrl(pj)
+                    }.getOrDefault("")
+                    if (subUrl.isNotBlank()) {
+                        transcript = runCatching {
+                            val sj = fetchTextSimple(subUrl, UA_DESKTOP, userCookie, "https://www.bilibili.com/")
+                            BilibiliParser.parseSubtitleJson(sj)
+                        }.getOrDefault("")
+                        if (transcript.isNotBlank()) break
+                    }
+                }
+            }
+            val composed = VideoTextComposer.composeVideoText(
+                title = info.title,
+                author = info.author,
+                durationSec = info.durationSec,
+                desc = info.description,
+                chapters = info.chapters,
+                transcript = transcript,
+                platformHint = "B站"
+            )
+            ParsedPage(
+                title = info.title.take(80),
+                text = composed.take(MAX_CHARS),
+                site = "bilibili.com",
+                ok = composed.length >= 20,
+                reason = if (composed.length < 20) "未获取到 B站视频简介或字幕" else "",
+                finalUrl = if (info.bvid.isNotBlank()) "https://www.bilibili.com/video/${info.bvid}" else resolvedUrl,
+                author = info.author.take(40)
+            )
+        } catch (e: Exception) {
+            Logx.i("bilibili video parse fallback: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchYouTubeVideo(rawUrl: String): ParsedPage? {
+        return try {
+            val vid = YouTubeParser.extractVideoId(rawUrl)
+            val target = if (vid.isNotBlank()) "https://www.youtube.com/watch?v=$vid" else rawUrl
+            var finalUrl = target
+            val html = fetch(target, UA_DESKTOP, "") { finalUrl = it }
+            val info = YouTubeParser.parseWatchHtml(html, finalUrl) ?: return null
+            val transcript = if (info.captionUrl.isNotBlank()) {
+                runCatching {
+                    val xml = fetchTextSimple(info.captionUrl, UA_DESKTOP, "", "https://www.youtube.com/")
+                    YouTubeParser.parseCaptionBody(xml)
+                }.getOrDefault("")
+            } else ""
+            val composed = VideoTextComposer.composeVideoText(
+                title = info.title,
+                author = info.author,
+                durationSec = info.durationSec,
+                desc = info.description,
+                chapters = emptyList(),
+                transcript = transcript,
+                platformHint = "YouTube"
+            )
+            ParsedPage(
+                title = info.title.take(80),
+                text = composed.take(MAX_CHARS),
+                site = "youtube.com",
+                ok = composed.length >= 20,
+                reason = if (composed.length < 20) "未获取到 YouTube 视频字幕或简介" else "",
+                finalUrl = finalUrl,
+                author = info.author.take(40)
+            )
+        } catch (e: Exception) {
+            Logx.i("youtube video parse fallback: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchDouyinVideo(rawUrl: String): ParsedPage? {
+        return try {
+            var finalUrl = rawUrl
+            val html = fetch(rawUrl, UA_MOBILE, "") { finalUrl = it }
+            DouyinParser.parseHtml(html, finalUrl)
+        } catch (e: Exception) {
+            Logx.i("douyin video parse failed: ${e.message}")
+            ParsedPage("", "", "douyin.com", false, DouyinParser.ANTI_CRAWL_REASON, rawUrl)
+        }
+    }
+
+    private fun resolveFinalUrl(start: String, ua: String): String? {
+        var current = start
+        return try {
+            for (hop in 0..4) {
+                val conn = URL(current).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                conn.setRequestProperty("User-Agent", ua)
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (loc.isNullOrBlank()) return current
+                    current = URL(URL(current), loc).toString()
+                    continue
+                }
+                conn.disconnect()
+                return current
+            }
+            current
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchTextSimple(url: String, ua: String, cookie: String, referer: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        return try {
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 7000
+            conn.readTimeout = 10000
+            conn.setRequestProperty("User-Agent", ua)
+            conn.setRequestProperty("Referer", referer)
+            conn.setRequestProperty("Accept", "application/json,text/xml,*/*")
+            if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
+            if (conn.responseCode !in 200..299) return ""
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun tryRemote(url: String, endpoint: String, timeoutMs: Int): ParsedPage? {

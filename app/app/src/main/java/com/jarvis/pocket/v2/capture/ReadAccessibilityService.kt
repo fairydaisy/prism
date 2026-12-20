@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -13,6 +14,7 @@ import com.jarvis.pocket.v2.data.PipelineHost
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.domain.capture.PrivacyRules
 import com.jarvis.pocket.v2.domain.clean.ContentCleaner
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.util.Logx
 import com.jarvis.pocket.v2.util.Notifier
 import com.jarvis.pocket.v2.util.OcrEngine
@@ -46,24 +48,16 @@ class ReadAccessibilityService : AccessibilityService() {
             Thread(r, "jarvis-v2-autoread").apply { isDaemon = true }
         }
 
-        private val WATCH = linkedMapOf(
-            "com.xingin.xhs" to "小红书",
-            "com.zhihu.android" to "知乎",
-            "com.tencent.weibo" to "微博",
-            "com.sina.weibo" to "微博",
-            "tv.danmaku.bili" to "B站",
-            PrivacyRules.WECHAT_PKG to "公众号",
-            "com.ss.android.ugc.aweme" to "抖音",
-            "com.twitter.android" to "X",
-            "com.google.android.youtube" to "YouTube"
-        )
-
-        private val IMAGE_APPS = setOf("com.xingin.xhs", "com.ss.android.ugc.aweme", "tv.danmaku.bili", "com.sina.weibo")
         private const val PAGES = 5
         private const val PAGE_GAP_MS = 850L
+        private const val AUTO_READ_DWELL_MS = 3500L
 
-        fun isWatch(pkg: String): Boolean = WATCH.containsKey(pkg)
-        fun nameOf(pkg: String): String = WATCH[pkg].orEmpty()
+        fun isWatch(pkg: String): Boolean = ReadWhitelistDefaults.isKnown(pkg)
+        fun nameOf(pkg: String): String = ReadWhitelistDefaults.nameOf(pkg)
+
+        fun hasWriteSecureSettings(ctx: Context): Boolean =
+            ctx.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+                PackageManager.PERMISSION_GRANTED
 
         fun isEnabled(ctx: Context): Boolean {
             val flat = Settings.Secure.getString(
@@ -122,7 +116,7 @@ class ReadAccessibilityService : AccessibilityService() {
             val appHint = nameOf(lastPkg)
             val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
 
-            val isImageApp = IMAGE_APPS.contains(lastPkg)
+            val isImageApp = ReadWhitelistDefaults.isImageApp(lastPkg)
             if (cleanedTree.length >= 220 && !isImageApp) {
                 return cleanedTree to emptyList()
             }
@@ -196,6 +190,7 @@ class ReadAccessibilityService : AccessibilityService() {
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (!isWatch(pkg)) return
+        if (!SettingsStore.isPackageWhitelisted(this, pkg)) return
         if (pkg == PrivacyRules.WECHAT_PKG && !PrivacyRules.isWeChatArticleClass(lastClass)) return
         if (!SettingsStore.isAutoReadEnabled(this)) return
 
@@ -204,7 +199,9 @@ class ReadAccessibilityService : AccessibilityService() {
         lastAutoAt = now
 
         bgExecutor.execute {
-            runCatching { Thread.sleep(1200) }
+            runCatching { Thread.sleep(AUTO_READ_DWELL_MS) }
+            if (lastPkg != pkg) return@execute
+            if (!SettingsStore.isAutoReadEnabled(this) || !SettingsStore.isPackageWhitelisted(this, pkg)) return@execute
             if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
             val (text, shots) = captureCurrentPage()
             if (text.length < 80 && shots.isEmpty()) return@execute

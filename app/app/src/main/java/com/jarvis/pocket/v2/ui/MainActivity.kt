@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import com.jarvis.pocket.v2.capture.FloatingOrbService
+import com.jarvis.pocket.v2.capture.ReadAccessibilityService
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.ui.theme.JarvisV2Theme
 import com.jarvis.pocket.v2.util.Notifier
@@ -23,9 +24,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLinkItemId = intent?.getLongExtra(Notifier.EXTRA_ITEM_ID, -1L) ?: -1L
-        if (FloatingOrbService.canOverlay(this) && !SettingsStore.isOrbDismissed(this)) {
-            startService(Intent(this, FloatingOrbService::class.java))
-        }
+        applyLaunchAutomation()
         setContent {
             JarvisV2Theme {
                 AppShell(
@@ -46,13 +45,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (FloatingOrbService.instance == null &&
+        applyLaunchAutomation()
+        vm.refreshRuntimeStatus()
+        vm.reloadAll()
+    }
+
+    private fun applyLaunchAutomation() {
+        val auto = SettingsStore.automation(this)
+        if (auto.autoOrbOnLaunch &&
+            FloatingOrbService.instance == null &&
             FloatingOrbService.canOverlay(this) &&
             !SettingsStore.isOrbDismissed(this)
         ) {
             startService(Intent(this, FloatingOrbService::class.java))
         }
-        vm.refreshRuntimeStatus()
-        vm.reloadAll()
+        if (auto.autoReadOnLaunch) {
+            if (!SettingsStore.isAutoReadEnabled(this)) {
+                SettingsStore.setAutoReadEnabled(this, true)
+            }
+            if (!ReadAccessibilityService.isEnabled(this)) {
+                ReadAccessibilityService.autoToggle(this, true)
+            }
+        }
     }
 }
