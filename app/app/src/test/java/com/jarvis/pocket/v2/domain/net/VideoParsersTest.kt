@@ -71,6 +71,12 @@ class VideoParsersTest {
         val subJson = """{"body":[{"content":"欢迎来到本期科普。"},{"content":"我们先看核心实验数据。"}]}"""
         val transcript = BilibiliParser.parseSubtitleJson(subJson)
         assertTrue(transcript.contains("我们先看核心实验数据"))
+
+        val playJson = """{"data":{"dash":{"audio":[{"bandwidth":192000,"baseUrl":"https://upos.bilivideo.com/hi.m4s"},{"bandwidth":64000,"base_url":"https://upos.bilivideo.com/low.m4s"}]}}}"""
+        assertEquals("https://upos.bilivideo.com/low.m4s", BilibiliParser.extractPlayAudioUrl(playJson))
+
+        val noSub = VideoTextComposer.composeVideoText("无字幕测试", "UP", 120, "这是一段简介", emptyList(), "", "B站")
+        assertTrue(noSub.contains("未获取到视频字幕"))
     }
 
     @Test

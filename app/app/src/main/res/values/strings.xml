@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">大肥鱼 V2</string>
+    <string name="app_name">棱镜</string>
     <string name="a11y_desc">仅在点击悬浮球（或开启进入自动读）时读取当前受支持阅读页正文，跳过聊天、密码与输入框，全部数据本地保存。</string>
 </resources>

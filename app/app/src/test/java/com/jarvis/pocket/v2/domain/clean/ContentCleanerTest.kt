@@ -75,4 +75,17 @@ class ContentCleanerTest {
             )
         )
     }
+
+    @Test
+    fun headerBoundsAndTitlePickerPreferZhihuQuestionTitle() {
+        assertTrue(ContentCleaner.isWithinHeaderTitleBounds(180, 260, 2400))
+        assertFalse(ContentCleaner.isWithinHeaderTitleBounds(800, 900, 2400))
+
+        val title = ContentCleaner.pickBestTitle(
+            headerLines = listOf("知乎", "关注", "为什么长期主义在当下变得更稀缺？"),
+            bodyText = "某大V签名档\n正经分析开始，首先我们需要定义什么叫长期主义。",
+            appHint = "知乎"
+        )
+        assertEquals("为什么长期主义在当下变得更稀缺？", title)
+    }
 }

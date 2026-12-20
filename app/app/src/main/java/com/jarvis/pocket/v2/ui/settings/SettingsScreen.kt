@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +66,8 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.VideoAudioMode
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
@@ -93,6 +97,7 @@ fun SettingsScreen(
     var showModelsDialog by remember { mutableStateOf(false) }
     var editingPreset by remember { mutableStateOf<ModelPreset?>(null) }
     var showVisionDialog by remember { mutableStateOf(false) }
+    var showVideoDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showWhitelistDialog by remember { mutableStateOf(false) }
     var showOrbStyleDialog by remember { mutableStateOf(false) }
@@ -128,6 +133,17 @@ fun SettingsScreen(
         VisionProviderKind.CUSTOM -> ui.visionConfig.model.ifBlank { "自定义" }
         VisionProviderKind.OCR_ONLY -> "仅本地 OCR"
     }
+    val videoValue = when (ui.videoConfig.mode) {
+        VideoAudioMode.SUBTITLE_DEEPSEEK -> "字幕优先"
+        VideoAudioMode.GEMINI_DIRECT -> "Gemini 直传"
+        VideoAudioMode.SILICONFLOW_ASR -> "硅基流动 ASR"
+        VideoAudioMode.QWEN_OMNI -> "通义 Omni"
+    }
+    val crispSwitchColors = SwitchDefaults.colors(
+        uncheckedBorderColor = c.textMuted,
+        uncheckedTrackColor = c.cardMuted,
+        uncheckedThumbColor = c.textSecondary
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -161,7 +177,7 @@ fun SettingsScreen(
             )
         }
 
-        item { SectionLabel("模型与识图") }
+        item { SectionLabel("模型与能力") }
         item {
             SurfaceCard {
                 SettingRow(
@@ -179,15 +195,26 @@ fun SettingsScreen(
                     onClick = { showVisionDialog = true }
                 )
                 HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.VideoLibrary,
+                    title = "视频解析",
+                    value = videoValue,
+                    accentValue = ui.videoConfig.mode != VideoAudioMode.SUBTITLE_DEEPSEEK && ui.videoConfig.isReady,
+                    onClick = { showVideoDialog = true }
+                )
+                HairlineDivider()
                 val searchValue = when (ui.searchConfig.kind) {
-                    SearchProviderKind.NONE -> "未配置"
+                    SearchProviderKind.NONE -> "主模型体检"
+                    SearchProviderKind.QWEN_SEARCH -> "通义联网"
+                    SearchProviderKind.ZHIPU_SEARCH -> "智谱联网"
+                    SearchProviderKind.KIMI_SEARCH -> "Kimi 联网"
                     SearchProviderKind.TAVILY -> "Tavily"
                     SearchProviderKind.BOCHA -> "博查"
                     SearchProviderKind.CUSTOM -> "自定义"
                 }
                 SettingRow(
                     icon = Icons.Rounded.FactCheck,
-                    title = "联网事实核查",
+                    title = "事实核查",
                     value = searchValue,
                     accentValue = ui.searchConfig.isReady,
                     onClick = { showSearchDialog = true }
@@ -195,12 +222,12 @@ fun SettingsScreen(
             }
         }
 
-        item { SectionLabel("采集与悬浮") }
+        item { SectionLabel("悬浮球") }
         item {
             SurfaceCard {
                 SettingRow(
                     icon = Icons.Rounded.ControlCamera,
-                    title = "悬浮触发",
+                    title = "悬浮球开关",
                     value = if (ui.orbRunning) "运行中" else "已关闭",
                     accentValue = ui.orbRunning,
                     onClick = {
@@ -221,6 +248,18 @@ fun SettingsScreen(
                 )
                 HairlineDivider()
                 SettingRow(
+                    icon = Icons.Rounded.PlayCircleOutline,
+                    title = "启动自动弹悬浮球",
+                    value = if (ui.automation.autoOrbOnLaunch) "开启" else "关闭",
+                    onClick = { vm.setAutoOrbOnLaunch(!ui.automation.autoOrbOnLaunch) }
+                )
+            }
+        }
+
+        item { SectionLabel("读屏与采集") }
+        item {
+            SurfaceCard {
+                SettingRow(
                     icon = Icons.Rounded.AccessibilityNew,
                     title = "读屏服务",
                     value = if (ui.a11yReady) "已开启" else "未开启",
@@ -236,13 +275,6 @@ fun SettingsScreen(
                 )
                 HairlineDivider()
                 SettingRow(
-                    icon = Icons.Rounded.PlayCircleOutline,
-                    title = "启动自动弹悬浮球",
-                    value = if (ui.automation.autoOrbOnLaunch) "开启" else "关闭",
-                    onClick = { vm.setAutoOrbOnLaunch(!ui.automation.autoOrbOnLaunch) }
-                )
-                HairlineDivider()
-                SettingRow(
                     icon = Icons.Rounded.AccessibilityNew,
                     title = "启动自动开读屏",
                     value = if (ui.automation.autoReadOnLaunch) "开启" else "关闭",
@@ -255,14 +287,6 @@ fun SettingsScreen(
                     title = "自动读屏白名单",
                     value = "$wlEnabledCount/${ReadWhitelistDefaults.RULES.size} 个应用",
                     onClick = { showWhitelistDialog = true }
-                )
-                HairlineDivider()
-                val cookieReady = ui.zhihuCookie.isNotBlank() || ui.xhsCookie.isNotBlank() || ui.biliCookie.isNotBlank() || ui.parseEndpoint.isNotBlank()
-                SettingRow(
-                    icon = Icons.Rounded.Link,
-                    title = "Cookie 与远端解析",
-                    value = if (cookieReady) "已配置" else "未配置",
-                    onClick = { showCookieDialog = true }
                 )
             }
         }
@@ -296,8 +320,21 @@ fun SettingsScreen(
                     title = "导出历史 Markdown",
                     onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
-                        exportMdLauncher.launch("jarvis-v2-$stamp.md")
+                        exportMdLauncher.launch("prism-v2-$stamp.md")
                     }
+                )
+            }
+        }
+
+        item { SectionLabel("高级与诊断") }
+        item {
+            SurfaceCard {
+                val cookieReady = ui.zhihuCookie.isNotBlank() || ui.xhsCookie.isNotBlank() || ui.biliCookie.isNotBlank() || ui.parseEndpoint.isNotBlank()
+                SettingRow(
+                    icon = Icons.Rounded.Link,
+                    title = "链接解析与 Cookie",
+                    value = if (cookieReady) "已配置" else "仅分享链接用",
+                    onClick = { showCookieDialog = true }
                 )
                 HairlineDivider()
                 SettingRow(
@@ -481,6 +518,73 @@ fun SettingsScreen(
         )
     }
 
+    if (showVideoDialog) {
+        var mode by remember { mutableStateOf(ui.videoConfig.mode) }
+        var baseUrl by remember { mutableStateOf(ui.videoConfig.baseUrl) }
+        var apiKey by remember { mutableStateOf(ui.videoConfig.apiKey) }
+        var model by remember { mutableStateOf(ui.videoConfig.model) }
+        AlertDialog(
+            onDismissRequest = { showVideoDialog = false },
+            title = { Text("视频解析配置") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoAudioMode.entries.forEach { m ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    mode = m
+                                    when (m) {
+                                        VideoAudioMode.GEMINI_DIRECT -> {
+                                            if (baseUrl.isBlank()) baseUrl = "https://generativelanguage.googleapis.com"
+                                            if (model.isBlank()) model = "gemini-2.5-flash"
+                                        }
+                                        VideoAudioMode.SILICONFLOW_ASR -> {
+                                            if (baseUrl.isBlank()) baseUrl = "https://api.siliconflow.cn/v1"
+                                            if (model.isBlank()) model = "FunAudioLLM/SenseVoiceSmall"
+                                        }
+                                        VideoAudioMode.QWEN_OMNI -> {
+                                            if (baseUrl.isBlank()) baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+                                            if (model.isBlank()) model = "qwen-omni-turbo"
+                                        }
+                                        VideoAudioMode.SUBTITLE_DEEPSEEK -> Unit
+                                    }
+                                }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = mode == m, onClick = { mode = m })
+                            Column {
+                                Text(m.label, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                                Text(m.badge, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            }
+                        }
+                    }
+                    if (mode != VideoAudioMode.SUBTITLE_DEEPSEEK) {
+                        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API Key") }, singleLine = true)
+                        OutlinedTextField(model, { model = it }, label = { Text("Model (可选)") }, singleLine = true)
+                        OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("Base URL (可选)") }, singleLine = true)
+                    }
+                    Text(
+                        text = "说明：DeepSeek 仅支持文字，有字幕视频默认免费抽字幕给 DeepSeek 分析；抖音无字幕需配合电脑端 parse-server（yt-dlp + ASR）。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveVideoConfig(VideoParseConfig(mode, baseUrl, apiKey, model))
+                    showVideoDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showVideoDialog = false }) { Text("取消") } }
+        )
+    }
+
     if (showCookieDialog) {
         var ep by remember { mutableStateOf(ui.parseEndpoint) }
         var zk by remember { mutableStateOf(ui.zhihuCookie) }
@@ -488,12 +592,17 @@ fun SettingsScreen(
         var bk by remember { mutableStateOf(ui.biliCookie) }
         AlertDialog(
             onDismissRequest = { showCookieDialog = false },
-            title = { Text("Cookie 与远端解析") },
+            title = { Text("链接解析与 Cookie") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = "仅在分享/粘贴链接时需要，日常悬浮球读屏无需填写。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
                     OutlinedTextField(ep, { ep = it }, label = { Text("远端解析端点 (可选)") }, singleLine = true)
                     OutlinedTextField(zk, { zk = it }, label = { Text("知乎 Cookie") }, maxLines = 3)
                     OutlinedTextField(xk, { xk = it }, label = { Text("小红书 Cookie") }, maxLines = 3)
@@ -517,7 +626,7 @@ fun SettingsScreen(
         var autoCheck by remember { mutableStateOf(ui.searchConfig.autoFactCheck || ui.automation.autoFactCheck) }
         AlertDialog(
             onDismissRequest = { showSearchDialog = false },
-            title = { Text("联网事实核查") },
+            title = { Text("事实核查") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -543,7 +652,7 @@ fun SettingsScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("科普/新闻自动核查", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = autoCheck, onCheckedChange = { autoCheck = it })
+                        Switch(checked = autoCheck, onCheckedChange = { autoCheck = it }, colors = crispSwitchColors)
                     }
                 }
             },
@@ -580,7 +689,8 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = checked,
-                                onCheckedChange = { vm.setReadWhitelistApp(rule.pkg, it) }
+                                onCheckedChange = { vm.setReadWhitelistApp(rule.pkg, it) },
+                                colors = crispSwitchColors
                             )
                         }
                     }
@@ -640,7 +750,7 @@ fun SettingsScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("精选自动同步", Modifier.weight(1f))
-                        Switch(checked = autoH, onCheckedChange = { autoH = it })
+                        Switch(checked = autoH, onCheckedChange = { autoH = it }, colors = crispSwitchColors)
                     }
                 }
             },
@@ -663,14 +773,14 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     askExportSecrets = false
                     pendingSecrets = true
-                    exportConfigLauncher.launch("jarvis-v2-config-full.json")
+                    exportConfigLauncher.launch("prism-v2-config-full.json")
                 }) { Text("含密钥导出") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     askExportSecrets = false
                     pendingSecrets = false
-                    exportConfigLauncher.launch("jarvis-v2-config.json")
+                    exportConfigLauncher.launch("prism-v2-config.json")
                 }) { Text("脱敏导出") }
             }
         )

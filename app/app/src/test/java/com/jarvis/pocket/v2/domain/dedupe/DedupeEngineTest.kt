@@ -81,4 +81,26 @@ class DedupeEngineTest {
         assertNotNull(hit)
         assertEquals(301L, hit!!.itemId)
     }
+
+    @Test
+    fun urlLessNearDuplicateMatchesByOcrTextAndTitleSimilarity() {
+        val textA = "尊界V800发布后引发广泛讨论，从底盘架构、主动悬架到座舱交互体验都做了大幅升级，同时售价与交付周期成为车主关注焦点，本文拆解核心参数与真实竞争格局。"
+        val textB = "尊界V800发布后引发广泛讨论，从底盘架构、主动悬架到座舱交互体验都做了大幅升级，同时售价与交付周期成为车主关注焦点，本文拆解核心参数与竞争格局！"
+        val cand = DedupeCandidate(
+            itemId = 401L,
+            canonicalUrl = "",
+            contentHash = DedupeEngine.fingerprint(textA),
+            title = "尊界V800实测深度解析：参数与竞争格局",
+            summary = "已解析",
+            createdAt = now - 5 * 60_000L,
+            textSample = textA
+        )
+        val hitByText = DedupeEngine.match("", textB, listOf(cand), now, title = "图片内容")
+        assertNotNull(hitByText)
+        assertEquals(401L, hitByText!!.itemId)
+
+        val hitByTitle = DedupeEngine.match("", "不同短ocr文本", listOf(cand), now, title = "尊界V800实测深度解析：参数与竞争格局")
+        assertNotNull(hitByTitle)
+        assertEquals(401L, hitByTitle!!.itemId)
+    }
 }

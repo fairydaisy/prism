@@ -8,6 +8,8 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.VideoAudioMode
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
@@ -138,6 +140,31 @@ object SettingsStore {
 
     fun effectiveVision(ctx: Context): EffectiveVisionEndpoint? =
         VisionPresets.resolve(visionConfig(ctx), presets(ctx), currentPreset(ctx))
+
+    // ---------- 视频多模态 / 音频转写配置 ----------
+
+    fun videoConfig(ctx: Context): VideoParseConfig {
+        val p = sp(ctx)
+        val modeName = p.getString("video_mode", VideoAudioMode.SUBTITLE_DEEPSEEK.name)
+        val mode = runCatching { VideoAudioMode.valueOf(modeName ?: "") }
+            .getOrDefault(VideoAudioMode.SUBTITLE_DEEPSEEK)
+        return VideoParseConfig(
+            mode = mode,
+            baseUrl = p.getString("video_base", "") ?: "",
+            apiKey = SecretBox.unseal(ctx, p.getString("video_key", "") ?: ""),
+            model = p.getString("video_model", "") ?: ""
+        )
+    }
+
+    fun saveVideoConfig(ctx: Context, cfg: VideoParseConfig) {
+        sp(ctx).edit()
+            .putString("video_mode", cfg.mode.name)
+            .putString("video_base", cfg.baseUrl.trim())
+            .putString("video_key", SecretBox.seal(ctx, cfg.apiKey.trim()))
+            .putString("video_model", cfg.model.trim())
+            .apply()
+        bump()
+    }
 
     // ---------- 悬浮球 & 读屏 & 站点解析 ----------
 
@@ -279,7 +306,7 @@ object SettingsStore {
             kind = kind,
             baseUrl = p.getString("search_base_url", "") ?: "",
             apiKey = SecretBox.unseal(ctx, p.getString("search_api_key", "") ?: ""),
-            autoFactCheck = p.getBoolean("search_auto_fact_check", false)
+            autoFactCheck = p.getBoolean("search_auto_fact_check", true)
         )
     }
 
@@ -334,7 +361,7 @@ object SettingsStore {
         return NoteSyncConfig(
             mode = mode,
             obsidianVault = p.getString("note_obs_vault", "") ?: "",
-            obsidianFolder = p.getString("note_obs_folder", "大肥鱼") ?: "大肥鱼",
+            obsidianFolder = p.getString("note_obs_folder", "棱镜") ?: "棱镜",
             flomoUrl = SecretBox.unseal(ctx, p.getString("note_flomo_url", "") ?: ""),
             webhookUrl = p.getString("note_wh_url", "") ?: "",
             webhookToken = SecretBox.unseal(ctx, p.getString("note_wh_token", "") ?: ""),

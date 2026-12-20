@@ -126,7 +126,7 @@ object NoteSyncClient {
 
     private fun postFlomo(url: String, item: ArchiveItem, rec: AnalysisRecord?, skillName: String): Pair<Boolean, String> {
         val sb = StringBuilder()
-        sb.append("#大肥鱼 ")
+        sb.append("#棱镜 ")
         if (item.appName.isNotBlank()) sb.append("#").append(item.appName).append(' ')
         if (rec != null && rec.grade.isNotBlank()) sb.append("#").append(rec.grade)
         sb.append('\n')

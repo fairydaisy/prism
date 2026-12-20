@@ -40,6 +40,8 @@ class AnalysisPipelineTest {
         val items = LinkedHashMap<Long, ArchiveItem>()
         val latestCards = HashMap<Long, JSONObject>()
         var lastSystemPrompt = ""
+        var lastTemperature = -1.0
+        var lastUpdatedTitle = ""
         var chatCalls = 0
         var visionCalls = 0
         var searchCalls = 0
@@ -69,7 +71,7 @@ class AnalysisPipelineTest {
         override fun ocrImages(mediaPaths: List<String>) = ocrResult
         override fun resolveLink(url: String) = ParsedPage("", "", "", false, "mock", url)
         override fun recentCandidates(sinceMs: Long) = items.values.map {
-            DedupeCandidate(it.id, it.canonicalUrl, it.contentHash, it.title, it.latestOneLine, it.createdAt)
+            DedupeCandidate(it.id, it.canonicalUrl, it.contentHash, it.title, it.latestOneLine, it.createdAt, it.cleanText.take(600))
         }
         override fun findItem(itemId: Long) = items[itemId]
         override fun latestCard(itemId: Long) = latestCards[itemId]
@@ -88,6 +90,10 @@ class AnalysisPipelineTest {
         }
         override fun updateFormattedText(itemId: Long, formattedText: String) {
             items[itemId]?.let { items[itemId] = it.copy(formattedText = formattedText) }
+        }
+        override fun updateTitle(itemId: Long, title: String) {
+            lastUpdatedTitle = title
+            items[itemId]?.let { items[itemId] = it.copy(title = title) }
         }
         override fun saveAnalysis(
             itemId: Long, skillId: String, rubricId: String, total: Int, grade: String,
@@ -108,6 +114,7 @@ class AnalysisPipelineTest {
             }
             chatCalls++
             lastSystemPrompt = system
+            lastTemperature = temperature
             return chatResponse
         }
         override fun chatVision(
@@ -183,12 +190,57 @@ class AnalysisPipelineTest {
         assertEquals(0, ports.chatCalls)
         assertEquals("看图解析成功", res1.oneLine)
 
-        // 若看图接口异常或不支持，应自动退回已有 ocrSample 走文本分析
+        // 若看图接口异常或不支持，应自动退回已有 ocrSample 走文本分析（skipDedupe 测纯降级路径）
         ports.visionResponse = "HTTP 404 model not found"
-        val res2 = pipe.analyze("小红书", "", "", ocrSample, "a11y", mediaPaths = listOf("/tmp/xhs2.jpg"), preferVision = true)
+        val res2 = pipe.analyze("小红书", "", "", ocrSample, "a11y", mediaPaths = listOf("/tmp/xhs2.jpg"), skipDedupe = true, preferVision = true)
         assertEquals(2, ports.visionCalls)
         assertEquals(1, ports.chatCalls)
         assertEquals("总结到位", res2.oneLine)
+    }
+
+    @Test
+    fun visionNearDuplicateSkipsSecondVisionCall() {
+        val ports = FakePorts(
+            visionEndpoint = EffectiveVisionEndpoint("https://api.deepseek.com/v1", "sk-ds", "deepseek-flash")
+        )
+        val pipe = AnalysisPipeline(ports)
+        val ocr1 = "尊界V800发布后引发广泛讨论，从底盘架构到座舱交互体验都做了大幅升级，同时售价与交付周期成为车主关注焦点，本文拆解核心参数与真实竞争格局。"
+        val ocr2 = "尊界V800发布后引发广泛讨论，从底盘架构到座舱交互体验都做了大幅升级，同时售价与交付周期成为车主关注焦点，本文拆解核心参数与竞争格局！"
+        val first = pipe.analyze("小红书", "", "", ocr1, "a11y", mediaPaths = listOf("/tmp/x1.jpg"), preferVision = true)
+        assertFalse(first.reusedFromDedupe)
+        assertEquals(1, ports.visionCalls)
+
+        val second = pipe.analyze("小红书", "", "", ocr2, "a11y", mediaPaths = listOf("/tmp/x2.jpg"), preferVision = true)
+        assertTrue(second.reusedFromDedupe)
+        assertEquals(first.itemId, second.itemId)
+        assertEquals(1, ports.visionCalls)
+    }
+
+    @Test
+    fun dynamicRoutingCustomSkillTitleBackfillTempZeroAndOfflineFactCheck() {
+        val customSkill = Skill("custom_book", "书评拆解", desc = "拆解书籍与长篇方法论", systemPrompt = "你是书评人。", temperature = 0.7)
+        val ports = FakePorts(
+            scoringEnabled = true,
+            automation = AutomationConfig(
+                autopilotEnabled = true,
+                autoSelectSkill = true,
+                autoSelectRubric = true,
+                autoFactCheck = true
+            ),
+            searchCfg = SearchConfig(SearchProviderKind.NONE, "", "", autoFactCheck = true),
+            routerResponse = """{"category":"science_explainer","skillId":"custom_book","rubricId":"daily_balanced","reason":"科学书籍拆解","claims":["多巴胺只决定渴望"]}""",
+            extraSkills = listOf(customSkill),
+            chatResponse = """{"title":"多巴胺渴望机制的科学边界","oneLine":"区分欲望与快乐","scores":{"I":80,"L":78,"U":76,"E":74},"flags":[],"sections":{"待核查清单":"高可验证性"}}"""
+        )
+        val body = "神经科学书籍中指出多巴胺主要编码奖励预测误差和渴望动机，而不是单纯产生快乐体验，这一机制在大量实验中得到讨论。".repeat(2)
+        val res = AnalysisPipeline(ports).analyze("知乎", "", "https://www.zhihu.com/p/777", body, "share")
+
+        assertEquals("custom_book", res.skillId)
+        assertEquals(0.0, ports.lastTemperature, 0.0001)
+        assertEquals("多巴胺渴望机制的科学边界", ports.lastUpdatedTitle)
+        assertEquals(0, ports.searchCalls)
+        assertTrue(ports.lastSystemPrompt.contains("常识与科学共识体检"))
+        assertTrue(ports.lastSystemPrompt.contains("严禁声称「已联网核查」"))
     }
 
     @Test

@@ -30,6 +30,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ReadAccessibilityService : AccessibilityService() {
 
+    data class CapturedPage(
+        val title: String,
+        val text: String,
+        val shots: List<String>
+    )
+
+    private data class NodeText(
+        val text: String,
+        val top: Int,
+        val left: Int
+    )
+
     companion object {
         @Volatile
         private var self: ReadAccessibilityService? = null
@@ -51,6 +63,7 @@ class ReadAccessibilityService : AccessibilityService() {
         private const val PAGES = 5
         private const val PAGE_GAP_MS = 850L
         private const val AUTO_READ_DWELL_MS = 3500L
+        private const val AUTO_READ_SAME_PAGE_WINDOW_MS = 10L * 60_000L
 
         fun isWatch(pkg: String): Boolean = ReadWhitelistDefaults.isKnown(pkg)
         fun nameOf(pkg: String): String = ReadWhitelistDefaults.nameOf(pkg)
@@ -103,22 +116,23 @@ class ReadAccessibilityService : AccessibilityService() {
             return PrivacyRules.isWeChatArticleClass(lastClass)
         }
 
-        /** 返回 Pair(清洗后的干净正文, 截屏文件路径列表) */
+        /** 返回 CapturedPage(智能识别标题, 清洗后的干净正文, 截屏文件路径列表) */
         fun captureCurrentPage(
             onProgress: ((step: Int, total: Int) -> Unit)? = null,
             stopBurst: AtomicBoolean? = null
-        ): Pair<String, List<String>> {
-            val s = self ?: return "" to emptyList()
-            if (!isWatch(lastPkg)) return "" to emptyList()
-            if (lastPkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return "" to emptyList()
+        ): CapturedPage {
+            val s = self ?: return CapturedPage("", "", emptyList())
+            if (!isWatch(lastPkg)) return CapturedPage("", "", emptyList())
+            if (lastPkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return CapturedPage("", "", emptyList())
 
-            val rawTree = runCatching { s.readScreenTree() }.getOrDefault("")
             val appHint = nameOf(lastPkg)
+            val (headerLines, rawTree) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
             val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
+            var bestTitle = ContentCleaner.pickBestTitle(headerLines, cleanedTree, appHint)
 
             val isImageApp = ReadWhitelistDefaults.isImageApp(lastPkg)
             if (cleanedTree.length >= 220 && !isImageApp) {
-                return cleanedTree to emptyList()
+                return CapturedPage(bestTitle, cleanedTree, emptyList())
             }
 
             val ctx = s.applicationContext
@@ -163,11 +177,17 @@ class ReadAccessibilityService : AccessibilityService() {
                 combinedOcr.isNotBlank() -> combinedOcr
                 else -> cleanedTree
             }
-            return merged to shotFiles.map { it.absolutePath }
+            if (bestTitle.isBlank()) {
+                bestTitle = ContentCleaner.pickBestTitle(headerLines, merged, appHint)
+            }
+            return CapturedPage(bestTitle, merged, shotFiles.map { it.absolutePath })
         }
     }
 
     private var lastAutoAt = 0L
+    private var lastAutoPkg = ""
+    private var lastAutoSignature = ""
+    private var lastAutoSigAt = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -203,12 +223,26 @@ class ReadAccessibilityService : AccessibilityService() {
             if (lastPkg != pkg) return@execute
             if (!SettingsStore.isAutoReadEnabled(this) || !SettingsStore.isPackageWhitelisted(this, pkg)) return@execute
             if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
-            val (text, shots) = captureCurrentPage()
-            if (text.length < 80 && shots.isEmpty()) return@execute
+            val captured = captureCurrentPage()
+            if (captured.text.length < 80 && captured.shots.isEmpty()) return@execute
+            val sig = (captured.title + "|" + captured.text.take(240)).replace(Regex("\\s+"), "")
+            val finishedAt = System.currentTimeMillis()
+            if (sig.length >= 20 &&
+                lastAutoPkg == pkg &&
+                finishedAt - lastAutoSigAt < AUTO_READ_SAME_PAGE_WINDOW_MS &&
+                lastAutoSignature.isNotBlank() &&
+                PrivacyRules.isNearlySame(lastAutoSignature, sig)
+            ) {
+                Logx.i("Auto-read skipped duplicate page on $pkg")
+                return@execute
+            }
+            lastAutoPkg = pkg
+            lastAutoSignature = sig
+            lastAutoSigAt = finishedAt
             val app = nameOf(pkg)
             val res = PipelineHost.analyze(
-                this, app, "", "", text, "a11y",
-                mediaPaths = shots, preferVision = shots.isNotEmpty()
+                this, app, captured.title, "", captured.text, "a11y",
+                mediaPaths = captured.shots, preferVision = captured.shots.isNotEmpty()
             )
             FloatingOrbService.notifyResult(this, res)
             Notifier.showResult(this, res, app)
@@ -230,8 +264,9 @@ class ReadAccessibilityService : AccessibilityService() {
     private fun pkgOf(node: AccessibilityNodeInfo): String =
         runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
 
-    private fun readScreenTree(): String {
-        val seen = LinkedHashSet<String>()
+    private fun readScreenTree(): Pair<List<String>, String> {
+        val headerNodes = ArrayList<NodeText>()
+        val bodyNodes = ArrayList<NodeText>()
         val budget = 4000
         val screenHeight = resources.displayMetrics.heightPixels
 
@@ -242,17 +277,33 @@ class ReadAccessibilityService : AccessibilityService() {
             for (w in apps) {
                 val root = runCatching { w.root }.getOrNull() ?: continue
                 if (!isWatch(pkgOf(root))) continue
-                walk(root, seen, budget, screenHeight)
+                walk(root, headerNodes, bodyNodes, budget, screenHeight)
             }
         }
-        if (seen.isEmpty()) {
+        if (bodyNodes.isEmpty() && headerNodes.isEmpty()) {
             val root = rootInActiveWindow
-            if (root != null && isWatch(pkgOf(root))) walk(root, seen, budget, screenHeight)
+            if (root != null && isWatch(pkgOf(root))) walk(root, headerNodes, bodyNodes, budget, screenHeight)
         }
-        return seen.joinToString("\n").take(14000)
+        val headers = headerNodes
+            .sortedWith(compareBy<NodeText> { it.top / 24 }.thenBy { it.left })
+            .map { it.text }
+            .distinct()
+        val bodyText = bodyNodes
+            .sortedWith(compareBy<NodeText> { it.top / 24 }.thenBy { it.left })
+            .map { it.text }
+            .distinct()
+            .joinToString("\n")
+            .take(14000)
+        return headers to bodyText
     }
 
-    private fun walk(node: AccessibilityNodeInfo?, out: MutableSet<String>, budget: Int, screenH: Int) {
+    private fun walk(
+        node: AccessibilityNodeInfo?,
+        headers: MutableList<NodeText>,
+        body: MutableList<NodeText>,
+        budget: Int,
+        screenH: Int
+    ) {
         if (node == null) return
         var count = 0
         val rect = Rect()
@@ -264,15 +315,20 @@ class ReadAccessibilityService : AccessibilityService() {
             val skip = sensitiveNode(n)
             if (!skip) {
                 n.getBoundsInScreen(rect)
+                val inHeader = ContentCleaner.isWithinHeaderTitleBounds(rect.top, rect.bottom, screenH)
                 val inBounds = ContentCleaner.isWithinReadingBounds(rect.top, rect.bottom, screenH)
-                if (inBounds) {
+                if (inHeader || inBounds) {
                     val t = n.text?.toString()?.trim().orEmpty()
                     if (t.length >= 2 && !t.startsWith("http") && !PrivacyRules.isSensitiveText(t) && !ContentCleaner.isLikelyNoiseLine(t)) {
-                        out.add(t)
+                        val nt = NodeText(t, rect.top, rect.left)
+                        if (inHeader) headers.add(nt)
+                        if (inBounds) body.add(nt)
                     }
                     val d = n.contentDescription?.toString()?.trim().orEmpty()
                     if (d.length >= 4 && d != t && !PrivacyRules.isSensitiveText(d) && !ContentCleaner.isLikelyNoiseLine(d)) {
-                        out.add(d)
+                        val nt = NodeText(d, rect.top, rect.left)
+                        if (inHeader) headers.add(nt)
+                        if (inBounds) body.add(nt)
                     }
                 }
             }

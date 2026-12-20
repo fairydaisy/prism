@@ -1,5 +1,7 @@
 package com.jarvis.pocket.v2.net
 
+import com.jarvis.pocket.v2.domain.model.VideoAudioMode
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.net.BilibiliParser
 import com.jarvis.pocket.v2.domain.net.DouyinParser
 import com.jarvis.pocket.v2.domain.net.HtmlUtils
@@ -25,7 +27,13 @@ object LinkFetcher {
     private val cookieJar = ConcurrentHashMap<String, String>()
     private const val MAX_CHARS = 12000
 
-    fun parse(rawUrl: String, endpoint: String = "", userCookie: String = "", timeoutMs: Int = 8000): ParsedPage {
+    fun parse(
+        rawUrl: String,
+        endpoint: String = "",
+        userCookie: String = "",
+        timeoutMs: Int = 8000,
+        videoConfig: VideoParseConfig = VideoParseConfig()
+    ): ParsedPage {
         val url = normalize(rawUrl)
         if (url.isBlank()) return ParsedPage("", "", "", false, "缺少链接", "")
 
@@ -35,10 +43,10 @@ object LinkFetcher {
 
         // 原生端侧视频解析（B站 / YouTube / 抖音）
         if (BilibiliParser.isBilibiliUrl(url)) {
-            fetchBilibiliVideo(url, userCookie)?.let { return it }
+            fetchBilibiliVideo(url, userCookie, videoConfig)?.let { return it }
         }
         if (YouTubeParser.isYouTubeUrl(url)) {
-            fetchYouTubeVideo(url)?.let { return it }
+            fetchYouTubeVideo(url, videoConfig)?.let { return it }
         }
         if (DouyinParser.isDouyinUrl(url)) {
             fetchDouyinVideo(url)?.let { return it }
@@ -69,7 +77,11 @@ object LinkFetcher {
         return SiteAdapterRegistry.parseHtml(html, url, finalUrl, HtmlUtils.siteOf(finalUrl), MAX_CHARS)
     }
 
-    private fun fetchBilibiliVideo(rawUrl: String, userCookie: String): ParsedPage? {
+    private fun fetchBilibiliVideo(
+        rawUrl: String,
+        userCookie: String,
+        videoConfig: VideoParseConfig
+    ): ParsedPage? {
         return try {
             var resolvedUrl = rawUrl
             if (resolvedUrl.contains("b23.tv", ignoreCase = true)) {
@@ -105,6 +117,26 @@ object LinkFetcher {
                     }
                 }
             }
+            if (transcript.isBlank() &&
+                info.cid > 0L && info.bvid.isNotBlank() &&
+                videoConfig.isReady &&
+                (videoConfig.mode == VideoAudioMode.SILICONFLOW_ASR || videoConfig.mode == VideoAudioMode.QWEN_OMNI)
+            ) {
+                val playApi = "https://api.bilibili.com/x/player/playurl?bvid=${info.bvid}&cid=${info.cid}&fnval=16"
+                val audioUrl = runCatching {
+                    val pj = fetchTextSimple(playApi, UA_DESKTOP, userCookie, "https://www.bilibili.com/")
+                    BilibiliParser.extractPlayAudioUrl(pj)
+                }.getOrDefault("")
+                if (audioUrl.isNotBlank()) {
+                    transcript = when (videoConfig.mode) {
+                        VideoAudioMode.SILICONFLOW_ASR ->
+                            AudioVideoClient.transcribeAudioUrlWithSiliconFlow(audioUrl, "https://www.bilibili.com/", userCookie, videoConfig)
+                        VideoAudioMode.QWEN_OMNI ->
+                            AudioVideoClient.transcribeAudioUrlWithQwenOmni(audioUrl, "https://www.bilibili.com/", userCookie, videoConfig)
+                        else -> ""
+                    }
+                }
+            }
             val composed = VideoTextComposer.composeVideoText(
                 title = info.title,
                 author = info.author,
@@ -129,19 +161,22 @@ object LinkFetcher {
         }
     }
 
-    private fun fetchYouTubeVideo(rawUrl: String): ParsedPage? {
+    private fun fetchYouTubeVideo(rawUrl: String, videoConfig: VideoParseConfig): ParsedPage? {
         return try {
             val vid = YouTubeParser.extractVideoId(rawUrl)
             val target = if (vid.isNotBlank()) "https://www.youtube.com/watch?v=$vid" else rawUrl
             var finalUrl = target
             val html = fetch(target, UA_DESKTOP, "") { finalUrl = it }
             val info = YouTubeParser.parseWatchHtml(html, finalUrl) ?: return null
-            val transcript = if (info.captionUrl.isNotBlank()) {
+            var transcript = if (info.captionUrl.isNotBlank()) {
                 runCatching {
                     val xml = fetchTextSimple(info.captionUrl, UA_DESKTOP, "", "https://www.youtube.com/")
                     YouTubeParser.parseCaptionBody(xml)
                 }.getOrDefault("")
             } else ""
+            if (transcript.isBlank() && videoConfig.mode == VideoAudioMode.GEMINI_DIRECT && videoConfig.isReady) {
+                transcript = AudioVideoClient.transcribeYouTubeWithGemini(finalUrl, videoConfig)
+            }
             val composed = VideoTextComposer.composeVideoText(
                 title = info.title,
                 author = info.author,

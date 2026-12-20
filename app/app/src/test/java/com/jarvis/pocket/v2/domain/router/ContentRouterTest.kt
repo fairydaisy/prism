@@ -118,4 +118,29 @@ class ContentRouterTest {
         assertTrue(withEvidence.contains("https://example.org/paper"))
         assertTrue(withEvidence.contains("核查结论"))
     }
+
+    @Test
+    fun dynamicRouterIncludesAndPrefersCustomSkillsAndRubrics() {
+        val customSkill = Skill("custom_finance", "财报深挖", desc = "专门拆解上市公司财报与现金流", systemPrompt = "s")
+        val allSkills = listOf(Skill("daily_reader", "日常阅读", systemPrompt = "s"), customSkill)
+        val customRubric = RubricPresets.all().first().copy(
+            id = "custom_invest",
+            name = "投资尽调标尺",
+            description = "用于财报和估值分析"
+        )
+        val allRubrics = RubricPresets.all() + customRubric
+
+        val prompt = ContentRouter.buildDynamicClassifierSystemPrompt(allSkills, allRubrics, includeRubrics = true)
+        assertTrue(prompt.contains("custom_finance"))
+        assertTrue(prompt.contains("财报深挖"))
+        assertTrue(prompt.contains("custom_invest"))
+        assertTrue(prompt.contains("投资尽调标尺"))
+
+        val parsed = ContentRouter.parseDecision(
+            """{"category":"rigorous_essay","skillId":"custom_finance","rubricId":"custom_invest","reason":"财报分析","claims":[]}"""
+        )
+        assertNotNull(parsed)
+        assertEquals("custom_finance", ContentRouter.resolveSkill(parsed, allSkills, allSkills.first(), autoSelectSkill = true)?.id)
+        assertEquals("custom_invest", ContentRouter.resolveRubric(parsed, allRubrics, allRubrics.first(), autoSelectRubric = true)?.id)
+    }
 }

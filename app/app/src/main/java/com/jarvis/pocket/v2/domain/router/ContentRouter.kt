@@ -32,7 +32,9 @@ data class RouteDecision(
     val category: ContentCategory,
     val reason: String = "",
     val verifyClaims: List<String> = emptyList(),
-    val usedLlm: Boolean = false
+    val usedLlm: Boolean = false,
+    val selectedSkillId: String = "",
+    val selectedRubricId: String = ""
 )
 
 object ContentRouter {
@@ -49,6 +51,48 @@ object ContentRouter {
             "- news_current：突发新闻、官方通报、政策解读、热点事件\n" +
             "- atomic_note：短摘录、金句、单一概念、工具清单碎片\n" +
             "仅当 category 为 science_explainer 或 news_current 时，在 claims 中最多给出 2 条适合搜索核查的短查询；其他分类输出 []。"
+
+    fun buildDynamicClassifierSystemPrompt(
+        skills: List<Skill>,
+        rubrics: List<ScoringRubric>,
+        includeRubrics: Boolean
+    ): String {
+        val sb = StringBuilder()
+        sb.append("你是超轻量内容分类器。请根据标题与正文判断内容所属主分类，并从下方列表中选出最匹配的分析技能")
+        if (includeRubrics) sb.append("与评分方案")
+        sb.append("（支持用户新建的自定义技能与方案）。只输出一个 JSON 对象：\n")
+        sb.append("{\"category\":\"<cat_id>\",\"skillId\":\"<best_skill_id>\",\"rubricId\":\"<best_rubric_id_or_empty>\",\"reason\":\"15字内理由\",\"claims\":[\"待核查的关键事实或数据\"]}\n\n")
+        sb.append("可选 category：\n")
+        sb.append("- promo_pitch：推广带货、软广种草、测评卖货、卖课引流\n")
+        sb.append("- story_anecdote：亲历故事、情感/职场八卦、他人经历叙述\n")
+        sb.append("- science_explainer：生物/医学/心理/经济/科技等科普与机制解释\n")
+        sb.append("- rigorous_essay：哲学/历史/社会学/方法论等长篇严密论证\n")
+        sb.append("- daily_opinion：日常经验贴、观点讨论、职场生活感悟\n")
+        sb.append("- news_current：突发新闻、官方通报、政策解读、热点事件\n")
+        sb.append("- atomic_note：短摘录、金句、单一概念、工具清单碎片\n\n")
+        if (skills.isNotEmpty()) {
+            sb.append("可选 skillId：\n")
+            skills.forEach { sk ->
+                val hint = sk.desc.trim().ifBlank { "按名称匹配" }.take(60)
+                sb.append("- ").append(sk.id).append("：名称「").append(sk.name).append("」｜适用：").append(hint).append('\n')
+            }
+            sb.append('\n')
+        }
+        if (includeRubrics && rubrics.isNotEmpty()) {
+            sb.append("可选 rubricId：\n")
+            rubrics.forEach { rb ->
+                val hint = rb.description.trim()
+                    .ifBlank { rb.dimensions.joinToString("、") { it.name } }
+                    .take(60)
+                sb.append("- ").append(rb.id).append("：名称「").append(rb.name).append("」｜适用：").append(hint).append('\n')
+            }
+            sb.append('\n')
+        } else {
+            sb.append("本次无需选择评分方案，rubricId 输出空字符串 \"\"。\n")
+        }
+        sb.append("仅当 category 为 science_explainer 或 news_current 时，在 claims 中最多给出 2 条适合搜索核查的短查询；其他分类输出 []。")
+        return sb.toString()
+    }
 
     fun buildClassifierUserPrompt(appName: String, title: String, text: String): String {
         val preview = text.trim().take(1200)
@@ -74,11 +118,15 @@ object ContentRouter {
                 }
             }
         }
+        val selectedSkillId = obj.optString("skillId").trim()
+        val selectedRubricId = obj.optString("rubricId").trim()
         return RouteDecision(
             category = cat,
             reason = reason,
             verifyClaims = claims,
-            usedLlm = true
+            usedLlm = true,
+            selectedSkillId = selectedSkillId,
+            selectedRubricId = selectedRubricId
         )
     }
 
@@ -125,6 +173,9 @@ object ContentRouter {
         autoSelectSkill: Boolean
     ): Skill? {
         if (!autoSelectSkill || decision == null) return fallbackSkill
+        if (decision.selectedSkillId.isNotBlank()) {
+            allSkills.firstOrNull { it.id == decision.selectedSkillId }?.let { return it }
+        }
         return allSkills.firstOrNull { it.id == decision.category.defaultSkillId } ?: fallbackSkill
     }
 
@@ -135,6 +186,9 @@ object ContentRouter {
         autoSelectRubric: Boolean
     ): ScoringRubric? {
         if (!autoSelectRubric || decision == null) return fallbackRubric
+        if (decision.selectedRubricId.isNotBlank()) {
+            allRubrics.firstOrNull { it.id == decision.selectedRubricId }?.let { return it }
+        }
         return allRubrics.firstOrNull { it.id == decision.category.defaultRubricId } ?: fallbackRubric
     }
 

@@ -99,6 +99,8 @@ object VideoTextComposer {
         }
         if (transcript.isNotBlank()) {
             sb.append("\n【字幕逐字稿】\n").append(transcript.trim())
+        } else {
+            sb.append("\n【解析说明】\n未获取到视频字幕，当前仅基于标题与简介由对话模型分析；如需解析无字幕长视频口播，可在「设置 → 视频解析」配置多模态/转写模型。")
         }
         return sb.toString().trim()
     }
@@ -283,6 +285,37 @@ object BilibiliParser {
                 if (c.isNotBlank()) lines.add(c)
             }
             VideoTextComposer.groupCuesIntoParagraphs(lines)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun extractPlayAudioUrl(playUrlJson: String): String {
+        return try {
+            val root = JSONObject(playUrlJson)
+            val data = root.optJSONObject("data") ?: return ""
+            val audioArr = data.optJSONObject("dash")?.optJSONArray("audio")
+            if (audioArr != null && audioArr.length() > 0) {
+                var bestUrl = ""
+                var bestBw = Int.MAX_VALUE
+                for (i in 0 until audioArr.length()) {
+                    val o = audioArr.optJSONObject(i) ?: continue
+                    val u = o.optString("baseUrl").ifBlank { o.optString("base_url") }.trim()
+                    if (!u.startsWith("http")) continue
+                    val bw = o.optInt("bandwidth", Int.MAX_VALUE)
+                    if (bw < bestBw) {
+                        bestBw = bw
+                        bestUrl = u
+                    }
+                }
+                if (bestUrl.isNotBlank()) return bestUrl
+            }
+            val durl = data.optJSONArray("durl")
+            if (durl != null && durl.length() > 0) {
+                val u = durl.optJSONObject(0)?.optString("url").orEmpty().trim()
+                if (u.startsWith("http")) return u
+            }
+            ""
         } catch (_: Exception) {
             ""
         }
