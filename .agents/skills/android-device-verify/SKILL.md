@@ -20,9 +20,13 @@ description: >-
 
 ## 1. Safe In-Place Install
 - **Never uninstall or wipe app data** (preserves V1 `com.jarvis.pocket` and V2 `com.jarvis.pocket.v2` user keys/history).
-- Install the arm64 debug APK in-place:
+- Install the **exact versioned** arm64 debug APK in-place (avoid `*` wildcard when multiple versions coexist in `dist\`):
   ```powershell
-  & $adb install -r 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\dist\jarvis-pocket-*-arm64-debug.apk'
+  & $adb install -r 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\dist\jarvis-pocket-<versionName>-arm64-debug.apk'
+  ```
+- Optional one-time permission grant (enables auto-enabling Accessibility on app launch / Autopilot on vivo OriginOS):
+  ```powershell
+  & $adb shell pm grant com.jarvis.pocket.v2 android.permission.WRITE_SECURE_SETTINGS
   ```
 
 ## 2. Reliable Screenshot Capture (PS 5.1 Safe)
@@ -44,6 +48,11 @@ description: >-
   & $adb pull /sdcard/window_dump.xml 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\window_dump.xml'
   ```
 - In PowerShell, hyphenated XML attributes like `content-desc` **must** use `$node.GetAttribute('content-desc')` instead of property syntax.
+- To verify `HorizontalPager` swipe tabs (Inbox / Studio) on 1080px-width phones, use:
+  ```powershell
+  & $adb shell input swipe 900 1000 180 1000 250   # swipe to next tab
+  & $adb shell input swipe 180 1000 900 1000 250   # swipe back
+  ```
 
 ## 4. Light / Dark Mode & Crash Verification
 1. Switch to Dark Mode: `& $adb shell cmd uimode night yes`
