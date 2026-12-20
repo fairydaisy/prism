@@ -17,14 +17,19 @@ data class DedupeCandidate(
     val contentHash: String,
     val title: String,
     val summary: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val textSample: String = ""
 )
 
 object DedupeEngine {
 
     const val WINDOW_MS = 24L * 3600L * 1000L
     const val MIN_EFFECTIVE_CHARS = 120
+    const val MIN_NEAR_DUPE_CHARS = 60
+    const val NEAR_DUPE_TEXT_THRESHOLD = 0.70
+    const val NEAR_DUPE_TITLE_THRESHOLD = 0.80
     private const val HASH_PREFIX = "s2:"
+    private val GENERIC_TITLES = setOf("图片内容", "无标题", "（无标题）", "未命名", "分享内容")
 
     private val trackingParams = setOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
@@ -109,17 +114,53 @@ object DedupeEngine {
         return effectiveChars(cleanText) >= MIN_EFFECTIVE_CHARS
     }
 
+    fun normalizedCompact(s: String): String =
+        s.lowercase().replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
+
+    fun shingleJaccard(a: String, b: String, k: Int = 3): Double {
+        val na = normalizedCompact(a)
+        val nb = normalizedCompact(b)
+        if (na.isEmpty() || nb.isEmpty()) return 0.0
+        if (na == nb) return 1.0
+        if (na.length < k || nb.length < k) {
+            return if (na == nb) 1.0 else 0.0
+        }
+        val setA = HashSet<String>(na.length)
+        for (i in 0..na.length - k) setA.add(na.substring(i, i + k))
+        val setB = HashSet<String>(nb.length)
+        for (i in 0..nb.length - k) setB.add(nb.substring(i, i + k))
+        var inter = 0
+        for (s in setA) if (s in setB) inter++
+        val union = setA.size + setB.size - inter
+        return if (union <= 0) 0.0 else inter.toDouble() / union.toDouble()
+    }
+
+    fun titleSimilarity(a: String, b: String): Double {
+        val na = normalizedCompact(a)
+        val nb = normalizedCompact(b)
+        if (na.length < 8 || nb.length < 8) return 0.0
+        if (na == nb) return 1.0
+        val shorter = if (na.length <= nb.length) na else nb
+        val longer = if (na.length <= nb.length) nb else na
+        if (shorter.length >= 8 && longer.contains(shorter)) return 1.0
+        return shingleJaccard(na, nb, k = 2)
+    }
+
     fun match(
         rawUrl: String,
         cleanText: String,
         candidates: List<DedupeCandidate>,
         nowMs: Long,
-        windowMs: Long = WINDOW_MS
+        windowMs: Long = WINDOW_MS,
+        title: String = ""
     ): DuplicateHit? {
         val targetUrl = canonicalUrl(rawUrl)
         val hashEligible = isEligibleForHashDedupe(cleanText)
         val targetHash = if (hashEligible) fingerprint(cleanText) else ""
         val minTime = nowMs - windowMs
+        val cleanOkForNear = !ContentCleaner.isLikelyBoilerplateShell(cleanText) &&
+            effectiveChars(cleanText) >= MIN_NEAR_DUPE_CHARS
+        val validTargetTitle = title.trim().takeIf { it !in GENERIC_TITLES && normalizedCompact(it).length >= 8 }.orEmpty()
 
         for (c in candidates) {
             if (c.createdAt < minTime) continue
@@ -150,6 +191,28 @@ object DedupeEngine {
                     summary = c.summary,
                     matchedByUrl = false
                 )
+            }
+
+            // 规则 3：双方均无 URL 时（如小红书图文连拍/截图），增加正文与标题近重复判定
+            if (targetUrl.isBlank() && candUrl.isBlank()) {
+                val nearTextMatch = cleanOkForNear &&
+                    c.textSample.isNotBlank() &&
+                    effectiveChars(c.textSample) >= MIN_NEAR_DUPE_CHARS &&
+                    shingleJaccard(cleanText, c.textSample) >= NEAR_DUPE_TEXT_THRESHOLD
+                val validCandTitle = c.title.trim().takeIf { it !in GENERIC_TITLES && normalizedCompact(it).length >= 8 }.orEmpty()
+                val nearTitleMatch = validTargetTitle.isNotBlank() &&
+                    validCandTitle.isNotBlank() &&
+                    titleSimilarity(validTargetTitle, validCandTitle) >= NEAR_DUPE_TITLE_THRESHOLD
+                if (nearTextMatch || nearTitleMatch) {
+                    return DuplicateHit(
+                        itemId = c.itemId,
+                        createdAt = c.createdAt,
+                        agoMs = (nowMs - c.createdAt).coerceAtLeast(0L),
+                        title = c.title,
+                        summary = c.summary,
+                        matchedByUrl = false
+                    )
+                }
             }
         }
         return null

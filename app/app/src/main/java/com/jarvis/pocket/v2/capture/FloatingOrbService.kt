@@ -350,14 +350,14 @@ class FloatingOrbService : Service() {
         setBusyRing(true)
         setStatus("读屏中…")
         worker.execute {
-            val (cleanText, shots) = runCatching {
+            val captured = runCatching {
                 ReadAccessibilityService.captureCurrentPage(
                     onProgress = { step, total -> handler.post { setStatus("连拍 $step/$total · 点按结束") } },
                     stopBurst = stopBurst
                 )
-            }.getOrDefault("" to emptyList())
+            }.getOrDefault(ReadAccessibilityService.CapturedPage("", "", emptyList()))
             bursting = false
-            if (cleanText.length < 35 && shots.isEmpty()) {
+            if (captured.text.length < 35 && captured.shots.isEmpty()) {
                 handler.post {
                     busy = false
                     setBusyRing(false)
@@ -369,8 +369,8 @@ class FloatingOrbService : Service() {
             handler.post { setStatus("分析中…") }
             val res = runCatching {
                 PipelineHost.analyze(
-                    this, app, "", "", cleanText, "a11y",
-                    mediaPaths = shots, preferVision = shots.isNotEmpty()
+                    this, app, captured.title, "", captured.text, "a11y",
+                    mediaPaths = captured.shots, preferVision = captured.shots.isNotEmpty()
                 )
             }.getOrNull()
             handler.post {

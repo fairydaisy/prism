@@ -88,7 +88,7 @@ object SkillText {
             userTemplate = user.ifBlank { "来源：{{app}}\n标题：{{title}}\n正文：\n{{text}}" },
             model = kv["模型"]?.trim().orEmpty(),
             maxTokens = kv["最大输出"]?.trim()?.toIntOrNull() ?: 1800,
-            temperature = kv["温度"]?.trim()?.toDoubleOrNull() ?: 0.2,
+            temperature = kv["温度"]?.trim()?.toDoubleOrNull() ?: 0.0,
             allowScoring = allowScoring
         )
     }
@@ -113,7 +113,7 @@ object SkillText {
                     .ifBlank { "来源：{{app}}\n标题：{{title}}\n正文：\n{{text}}" },
                 model = budget?.optString("model").orEmpty().trim(),
                 maxTokens = budget?.optInt("maxTokens", 1800) ?: 1800,
-                temperature = budget?.optDouble("temperature", 0.2) ?: 0.2,
+                temperature = budget?.optDouble("temperature", 0.0) ?: 0.0,
                 allowScoring = o.optBoolean("scored", true)
             )
         } catch (_: Exception) {
@@ -123,7 +123,7 @@ object SkillText {
 
     fun template(): String = """
         名称: 新分析技能
-        说明: 一句话说明这个技能的用途
+        说明: 写清适用场景，开启智能匹配时会自动命中
         启用: 否
         评分插件: 是
 

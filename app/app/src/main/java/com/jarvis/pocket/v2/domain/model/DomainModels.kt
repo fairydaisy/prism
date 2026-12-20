@@ -37,7 +37,7 @@ data class EffectiveVisionEndpoint(
 
 enum class OrbAppearance(val label: String) {
     MINIMAL_ORB("极简悬浮球"),
-    FISH_MASCOT("大肥鱼皮肤")
+    FISH_MASCOT("大肥鱼复古皮肤")
 }
 
 enum class NoteSyncMode(val label: String) {
@@ -50,7 +50,7 @@ enum class NoteSyncMode(val label: String) {
 data class NoteSyncConfig(
     val mode: NoteSyncMode = NoteSyncMode.NONE,
     val obsidianVault: String = "",
-    val obsidianFolder: String = "大肥鱼",
+    val obsidianFolder: String = "棱镜",
     val flomoUrl: String = "",
     val webhookUrl: String = "",
     val webhookToken: String = "",
@@ -75,9 +75,26 @@ data class Skill(
     val userTemplate: String = "来源：{{app}}\n标题：{{title}}\n正文：\n{{text}}",
     val model: String = "",
     val maxTokens: Int = 1800,
-    val temperature: Double = 0.2,
+    val temperature: Double = 0.0,
     val allowScoring: Boolean = true
 )
+
+enum class VideoAudioMode(val label: String, val badge: String) {
+    SUBTITLE_DEEPSEEK("字幕优先 · DeepSeek", "免费抽字幕/简介交 DeepSeek 分析"),
+    GEMINI_DIRECT("Gemini 音视频直传", "YouTube 链接直传 · gemini-2.5-flash"),
+    SILICONFLOW_ASR("硅基流动语音转写", "B站音频转文字后交 DeepSeek"),
+    QWEN_OMNI("通义千问 Omni", "B站音频理解 · qwen-omni-turbo")
+}
+
+data class VideoParseConfig(
+    val mode: VideoAudioMode = VideoAudioMode.SUBTITLE_DEEPSEEK,
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = ""
+) {
+    val isReady: Boolean
+        get() = mode == VideoAudioMode.SUBTITLE_DEEPSEEK || apiKey.isNotBlank()
+}
 
 data class ArchiveItem(
     val id: Long,

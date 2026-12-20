@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -46,6 +47,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,6 +96,7 @@ fun StudioScreen(
     val scope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val smartOn = ui.automation.autoSelectSkill || ui.automation.autoSelectRubric
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -106,6 +109,33 @@ fun StudioScreen(
                 color = c.textPrimary,
                 modifier = Modifier.weight(1f)
             )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (smartOn) c.accentSoft else c.cardMuted,
+                border = BorderStroke(0.5.dp, if (smartOn) c.accent else c.hairline),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { vm.setSmartRouting(!smartOn) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (smartOn) c.accent else c.textMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (smartOn) "智能匹配" else "手动选择",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (smartOn) c.accent else c.textSecondary,
+                        fontWeight = if (smartOn) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
         }
 
         SingleChoiceSegmentedButtonRow(
@@ -167,24 +197,6 @@ private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Mo
                 Icon(Icons.Rounded.Explore, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("技能广场")
-            }
-        }
-
-        SurfaceCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "自动识别内容选技能",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = c.textPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = ui.automation.autoSelectSkill,
-                    onCheckedChange = { vm.setAutoSelectSkill(it) }
-                )
             }
         }
 
@@ -319,26 +331,13 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                     }
                     Switch(
                         checked = ui.scoringState.enabled,
-                        onCheckedChange = { vm.toggleScoringPlugin(it) }
+                        onCheckedChange = { vm.toggleScoringPlugin(it) },
+                        colors = SwitchDefaults.colors(
+                            uncheckedBorderColor = c.textMuted,
+                            uncheckedTrackColor = c.cardMuted,
+                            uncheckedThumbColor = c.textSecondary
+                        )
                     )
-                }
-                if (ui.scoringState.enabled) {
-                    HairlineDivider()
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "自动匹配评分标准",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = ui.automation.autoSelectRubric,
-                            onCheckedChange = { vm.setAutoSelectRubric(it) }
-                        )
-                    }
                 }
             }
         }
@@ -462,6 +461,7 @@ private fun RubricEditorDialog(
 ) {
     val c = JarvisTheme.colors
     var name by remember { mutableStateOf(initial.name) }
+    var desc by remember { mutableStateOf(initial.description) }
     var redFlagsOn by remember { mutableStateOf(initial.redFlagsEnabled) }
     var penaltyStr by remember { mutableStateOf(initial.flagPenalty.toString()) }
     var highThresholdStr by remember {
@@ -483,6 +483,13 @@ private fun RubricEditorDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("方案名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text("适用场景（供智能匹配）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -550,7 +557,15 @@ private fun RubricEditorDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("启用红旗标记", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = redFlagsOn, onCheckedChange = { redFlagsOn = it })
+                    Switch(
+                        checked = redFlagsOn,
+                        onCheckedChange = { redFlagsOn = it },
+                        colors = SwitchDefaults.colors(
+                            uncheckedBorderColor = c.textMuted,
+                            uncheckedTrackColor = c.cardMuted,
+                            uncheckedThumbColor = c.textSecondary
+                        )
+                    )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -590,6 +605,7 @@ private fun RubricEditorDialog(
                 onSave(
                     initial.copy(
                         name = name.trim(),
+                        description = desc.trim(),
                         dimensions = cleanDims,
                         redFlagsEnabled = redFlagsOn,
                         flagPenalty = (penaltyStr.toIntOrNull() ?: 0).coerceIn(0, 20),

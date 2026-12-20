@@ -150,6 +150,14 @@ class AppDatabase private constructor(ctx: Context) :
         bump()
     }
 
+    fun updateTitle(itemId: Long, title: String) {
+        val clean = title.trim()
+        if (clean.isBlank()) return
+        val cv = ContentValues().apply { put("title", clean.take(60)) }
+        writableDatabase.update("items", cv, "id = ?", arrayOf(itemId.toString()))
+        bump()
+    }
+
     fun setFav(itemId: Long, fav: Boolean) {
         writableDatabase.execSQL(
             "UPDATE items SET fav = ? WHERE id = ?",
@@ -172,7 +180,7 @@ class AppDatabase private constructor(ctx: Context) :
 
     fun recentDedupeCandidates(sinceMs: Long): List<DedupeCandidate> {
         val out = ArrayList<DedupeCandidate>()
-        val sql = "SELECT i.id, i.canonicalUrl, i.contentHash, i.title, a.cardJson, i.createdAt, a.grade " +
+        val sql = "SELECT i.id, i.canonicalUrl, i.contentHash, i.title, a.cardJson, i.createdAt, a.grade, substr(i.cleanText, 1, 600) " +
             "FROM items i LEFT JOIN analyses a ON a.id = " +
             "(SELECT id FROM analyses WHERE itemId = i.id ORDER BY id DESC LIMIT 1) " +
             "WHERE i.createdAt >= ? AND a.id IS NOT NULL AND a.grade != '未分析' " +
@@ -189,7 +197,8 @@ class AppDatabase private constructor(ctx: Context) :
                         contentHash = c.getString(2) ?: "",
                         title = c.getString(3) ?: "",
                         summary = summary,
-                        createdAt = c.getLong(5)
+                        createdAt = c.getLong(5),
+                        textSample = c.getString(7) ?: ""
                     )
                 )
             }

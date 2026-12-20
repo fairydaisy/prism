@@ -29,17 +29,25 @@ object LlmClient {
         cancelToken: CancelToken? = null
     ): String {
         var lastError: LlmError? = null
-        for (attempt in 0..1) {
+        var useJsonMode = true
+        var useSeed = temperature <= 0.001
+        for (attempt in 0..2) {
             cancelToken?.checkCancelled()
-            val useJsonMode = attempt == 0
             try {
-                return once(baseUrl, apiKey, model, system, user, maxTokens, temperature, useJsonMode, cancelToken)
+                return once(baseUrl, apiKey, model, system, user, maxTokens, temperature, useJsonMode, useSeed, cancelToken)
             } catch (e: LlmError) {
                 lastError = e
                 if (e.kind == LlmErrorKind.CANCELLED) throw e
-                if (!useJsonMode) break
-                val msg = e.message ?: ""
-                if (e.kind != LlmErrorKind.BAD_REQUEST && !msg.contains("response_format")) break
+                val msg = (e.message ?: "").lowercase()
+                if (useSeed && (msg.contains("seed") || e.kind == LlmErrorKind.BAD_REQUEST)) {
+                    useSeed = false
+                    continue
+                }
+                if (useJsonMode && (e.kind == LlmErrorKind.BAD_REQUEST || msg.contains("response_format"))) {
+                    useJsonMode = false
+                    continue
+                }
+                break
             }
         }
         throw lastError ?: LlmError("请求失败")
@@ -93,6 +101,7 @@ object LlmClient {
         maxTokens: Int,
         temperature: Double,
         jsonMode: Boolean,
+        useSeed: Boolean,
         cancelToken: CancelToken?
     ): String {
         val sys = if (jsonMode) system + "\n\n只输出一个 json 对象，不要任何解释文字。" else system
@@ -107,6 +116,7 @@ object LlmClient {
             .put("max_tokens", maxTokens)
             .put("temperature", temperature)
         if (jsonMode) payload.put("response_format", JSONObject().put("type", "json_object"))
+        if (useSeed) payload.put("seed", 42)
         return postWithRetry(baseUrl, apiKey, payload, cancelToken)
     }
 

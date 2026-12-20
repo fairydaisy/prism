@@ -48,7 +48,12 @@ object PipelineHost {
                 WebSearchClient.search(query, config)
             override fun ocrImages(mediaPaths: List<String>): String = OcrEngine.recognizeBatch(appCtx, mediaPaths)
             override fun resolveLink(url: String): ParsedPage =
-                LinkFetcher.parse(url, SettingsStore.parseEndpoint(appCtx), SettingsStore.cookieFor(appCtx, url))
+                LinkFetcher.parse(
+                    url,
+                    SettingsStore.parseEndpoint(appCtx),
+                    SettingsStore.cookieFor(appCtx, url),
+                    videoConfig = SettingsStore.videoConfig(appCtx)
+                )
 
             override fun recentCandidates(sinceMs: Long): List<DedupeCandidate> = db.recentDedupeCandidates(sinceMs)
             override fun findItem(itemId: Long): ArchiveItem? = db.findItem(itemId)
@@ -70,6 +75,9 @@ object PipelineHost {
 
             override fun updateFormattedText(itemId: Long, formattedText: String) =
                 db.updateFormattedText(itemId, formattedText)
+
+            override fun updateTitle(itemId: Long, title: String) =
+                db.updateTitle(itemId, title)
 
             override fun saveAnalysis(
                 itemId: Long,
@@ -171,7 +179,7 @@ object PipelineHost {
     fun exportAllMarkdown(ctx: Context): String {
         val db = AppDatabase.get(ctx)
         val rows = db.feed(500)
-        val sb = StringBuilder("# 大肥鱼 V2 · 档案导出\n\n")
+        val sb = StringBuilder("# 棱镜 Prism · 档案导出\n\n")
         for (item in rows) {
             val full = db.findItem(item.id) ?: item
             val rec = db.analysesFor(item.id).firstOrNull()
@@ -228,6 +236,14 @@ object PipelineHost {
                 .put("baseUrl", sr.baseUrl)
                 .put("apiKey", if (includeSecrets) sr.apiKey else "")
                 .put("autoFactCheck", sr.autoFactCheck)
+        )
+        val vc = SettingsStore.videoConfig(ctx)
+        root.put(
+            "video", JSONObject()
+                .put("mode", vc.mode.name)
+                .put("baseUrl", vc.baseUrl)
+                .put("apiKey", if (includeSecrets) vc.apiKey else "")
+                .put("model", vc.model)
         )
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)

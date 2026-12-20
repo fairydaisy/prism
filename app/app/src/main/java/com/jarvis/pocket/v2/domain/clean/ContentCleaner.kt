@@ -59,6 +59,45 @@ object ContentCleaner {
         return centerY in topCut..bottomCut
     }
 
+    /** 标题栏抓屏区间：保留顶部 3.5%~15% 的折叠标题（如知乎问题标题）。 */
+    fun isWithinHeaderTitleBounds(rectTop: Int, rectBottom: Int, screenHeight: Int): Boolean {
+        if (screenHeight <= 0) return false
+        val topCut = (screenHeight * 0.035f).toInt()
+        val bottomCut = (screenHeight * 0.15f).toInt()
+        val centerY = (rectTop + rectBottom) / 2
+        return centerY in topCut..bottomCut
+    }
+
+    private val titleChromeWords = setOf(
+        "知乎", "小红书", "哔哩哔哩", "bilibili", "抖音", "微博", "微信", "公众号",
+        "写回答", "关注", "已关注", "搜索", "分享", "收藏", "返回", "更多", "评论", "推荐", "热榜"
+    )
+
+    fun pickBestTitle(headerLines: List<String>, bodyText: String, appHint: String = ""): String {
+        fun cleanCandidate(raw: String): String = raw
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimStart('#', '【', ' ')
+            .trimEnd('】', ' ')
+
+        fun usable(s: String, maxLen: Int): Boolean {
+            if (s.length !in 6..maxLen) return false
+            if (s in titleChromeWords || s.equals(appHint, ignoreCase = true)) return false
+            if (isLikelyNoiseLine(s)) return false
+            if (s.startsWith("作者") || s.startsWith("编辑于") || s.startsWith("发布于")) return false
+            if (Regex("^\\d{1,2}:\\d{2}$").matches(s)) return false
+            return true
+        }
+
+        val cleanedHeaders = headerLines.map(::cleanCandidate)
+        cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
+        cleanedHeaders.firstOrNull { usable(it, 60) }?.let { return it }
+
+        val topBodyLines = bodyText.lineSequence().map(::cleanCandidate).take(8).toList()
+        topBodyLines.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
+        return topBodyLines.firstOrNull { usable(it, 48) }.orEmpty()
+    }
+
     fun isLikelyNoiseLine(line: String): Boolean {
         val t = line.trim()
         if (t.isEmpty()) return false

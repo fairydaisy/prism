@@ -14,16 +14,16 @@
                 android:startY="0"
                 android:type="linear">
                 <item
-                    android:color="#FF121624"
+                    android:color="#FF0F1320"
                     android:offset="0" />
                 <item
-                    android:color="#FF1E2742"
+                    android:color="#FF1B2440"
                     android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Subtle radial glow -->
+    <!-- Subtle optical halo centered on the prism -->
     <path
-        android:fillColor="#1A6C7BFF"
-        android:pathData="M54,54m-38,0a38,38 0,1 1,76 0a38,38 0,1 1,-76 0" />
+        android:fillColor="#206B7DFF"
+        android:pathData="M54,54m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0" />
 </vector>

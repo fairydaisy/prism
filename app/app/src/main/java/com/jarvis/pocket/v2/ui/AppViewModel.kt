@@ -23,6 +23,7 @@ import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.RadarRow
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.model.Skill
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.net.CancelToken
 import com.jarvis.pocket.v2.domain.net.Sources
@@ -54,6 +55,7 @@ data class AppUiState(
     val presets: List<ModelPreset> = emptyList(),
     val currentPreset: ModelPreset? = null,
     val visionConfig: VisionConfig = VisionConfig(),
+    val videoConfig: VideoParseConfig = VideoParseConfig(),
     val scoringState: ScoringPluginState = ScoringPluginState(),
     val rubrics: List<ScoringRubric> = emptyList(),
     val orbStyle: OrbAppearance = OrbAppearance.MINIMAL_ORB,
@@ -121,6 +123,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val presets = SettingsStore.presets(ctx)
             val currentPreset = SettingsStore.currentPreset(ctx)
             val vision = SettingsStore.visionConfig(ctx)
+            val video = SettingsStore.videoConfig(ctx)
             val scoringState = RubricStore.pluginState(ctx)
             val rubrics = RubricStore.all(ctx)
             val since30d = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
@@ -134,6 +137,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 presets = presets,
                 currentPreset = currentPreset,
                 visionConfig = vision,
+                videoConfig = video,
                 scoringState = scoringState,
                 rubrics = rubrics,
                 orbStyle = SettingsStore.orbAppearance(ctx),
@@ -359,6 +363,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveVision(cfg: VisionConfig) = SettingsStore.saveVisionConfig(ctx, cfg)
+    fun saveVideoConfig(cfg: VideoParseConfig) {
+        SettingsStore.saveVideoConfig(ctx, cfg)
+        showToast("已保存视频解析配置")
+    }
     fun setOrbStyle(style: OrbAppearance) {
         SettingsStore.setOrbAppearance(ctx, style)
         FloatingOrbService.refreshStyleIfRunning(ctx)
@@ -412,6 +420,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         refreshRuntimeStatus()
+    }
+
+    fun setSmartRouting(enabled: Boolean) {
+        val cur = SettingsStore.automation(ctx)
+        SettingsStore.saveAutomation(
+            ctx,
+            cur.copy(
+                autoSelectSkill = enabled,
+                autoSelectRubric = enabled,
+                autopilotEnabled = if (!enabled) false else cur.autopilotEnabled
+            )
+        )
     }
 
     fun setAutoSelectSkill(enabled: Boolean) {
@@ -518,7 +538,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             rawText = "",
             contentHash = "",
             source = "demo",
-            author = "Jarvis Pocket V2",
+            author = "棱镜 Prism",
             createdAt = System.currentTimeMillis()
         )
         val rec = AnalysisRecord(

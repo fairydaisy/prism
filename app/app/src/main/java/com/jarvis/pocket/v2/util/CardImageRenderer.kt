@@ -115,7 +115,7 @@ object CardImageRenderer {
             push("行动建议", labelPaint, 8f)
             push(action, bodyPaint, 28f)
         }
-        push("Jarvis Pocket · 认知滤镜", footPaint, 60f)
+        push("棱镜 Prism · 认知滤镜", footPaint, 60f)
 
         val totalH = (y + 60f).toInt().coerceAtLeast(800)
         val bmp = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)

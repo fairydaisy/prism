@@ -342,10 +342,12 @@ object RubricMath {
         val sb = StringBuilder()
         sb.append("\n\n【附加评分模块：").append(rubric.name).append("】\n")
         sb.append("请在 JSON 中额外输出 \"scores\":{").append(dimsSpec).append("}。\n")
-        sb.append("评分校准（0-100 连续整数，严禁套用 0/25/50/75/100 跳档）：\n")
-        sb.append("- 正常可读的经验贴/科普/讨论通常落在 60–75 分；\n")
-        sb.append("- 有扎实数据、一手实战经验或独到洞察的内容 78–92 分；\n")
-        sb.append("- 只有逻辑混乱、纯情绪宣泄或明显水文时才低于 45 分。\n")
+        sb.append("评分锚点校准（0-100 连续整数，严禁套用 0/25/50/75/100 跳档，必须严格依据原文可观察证据逐维独立打分以保证一致性）：\n")
+        sb.append("- 90–96：极少见的标杆级内容（一手数据/严密反例检验/可直接迁移的完整框架）；\n")
+        sb.append("- 78–89：高质量内容（论据扎实、结构清晰、信息增量显著）；\n")
+        sb.append("- 64–77：正常可读的经验贴/科普/讨论（表达完整、有一定参考价值，但缺乏深度验证或反例）；\n")
+        sb.append("- 46–63：泛泛而谈、逻辑跳跃或软广/情绪倾向较明显；\n")
+        sb.append("- 0–45：逻辑混乱、纯情绪宣泄、明显水文或失实风险极高。\n")
         sb.append("不要为了显得严格而刻意压低分数，也不要输出单独的总分字段。")
 
         if (rubric.redFlagsEnabled && rubric.redFlagList.isNotEmpty()) {

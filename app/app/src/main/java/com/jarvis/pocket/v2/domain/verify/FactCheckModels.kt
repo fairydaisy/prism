@@ -1,10 +1,17 @@
 package com.jarvis.pocket.v2.domain.verify
 
-enum class SearchProviderKind(val label: String, val badge: String) {
-    NONE("未配置", "本地核查清单 · 不伪造链接"),
-    TAVILY("Tavily 搜索", "1000 次/月免费"),
-    BOCHA("博查中文搜索", "中文资料友好"),
-    CUSTOM("自定义搜索接口", "POST JSON")
+enum class SearchProviderKind(
+    val label: String,
+    val badge: String,
+    val isNativeLlmSearch: Boolean = false
+) {
+    NONE("主模型常识体检（默认）", "零额外配置 · 复用当前对话模型 · 不编造链接", false),
+    QWEN_SEARCH("通义千问联网", "DashScope · enable_search", true),
+    ZHIPU_SEARCH("智谱 GLM 联网", "BigModel · web_search", true),
+    KIMI_SEARCH("Kimi 联网搜索", "Moonshot · \$web_search", true),
+    TAVILY("Tavily 搜索", "1000 次/月免费", false),
+    BOCHA("博查中文搜索", "中文资料友好", false),
+    CUSTOM("自定义搜索接口", "POST JSON", false)
 }
 
 data class SearchConfig(
@@ -16,7 +23,11 @@ data class SearchConfig(
     val isReady: Boolean
         get() = when (kind) {
             SearchProviderKind.NONE -> false
-            SearchProviderKind.TAVILY, SearchProviderKind.BOCHA -> apiKey.isNotBlank()
+            SearchProviderKind.QWEN_SEARCH,
+            SearchProviderKind.ZHIPU_SEARCH,
+            SearchProviderKind.KIMI_SEARCH,
+            SearchProviderKind.TAVILY,
+            SearchProviderKind.BOCHA -> apiKey.isNotBlank()
             SearchProviderKind.CUSTOM -> baseUrl.startsWith("http")
         }
 }
@@ -48,14 +59,18 @@ object FactCheckHelper {
             sb.append("请严格对照上述检索结果核验正文声明，在 sections 中新增键名 \"核查结论\"，逐条标注「已证实 / 存疑 / 与资料矛盾」，")
             sb.append("并在 JSON 中额外输出 \"verifySources\":[{\"title\":\"标题\",\"url\":\"链接\"}]（只能引用上方提供的真实链接，严禁编造 URL）。")
         } else {
-            sb.append("\n\n【事实核查约束】\n")
+            sb.append("\n\n【常识与科学共识体检（离线事实核查）】\n")
             if (attemptedWebSearch) {
-                sb.append("本次尝试联网检索但未命中可靠参考资料。")
+                sb.append("本次尝试实时联网检索但未命中可靠参考资料。")
             } else {
-                sb.append("当前未启用外部联网搜索源。")
+                sb.append("当前未启用实时联网搜索源，由主对话模型执行常识与科学共识体检。")
+            }
+            if (claims.isNotEmpty()) {
+                sb.append("\n重点体检声明：").append(claims.joinToString("；")).append('\n')
             }
             sb.append("严禁声称「已联网核查」或编造任何 URL/出处链接。")
-            sb.append("请在 sections 中新增键名 \"待核查清单\"：评估核心声明的可验证性等级（高/中/低），并给出 1–2 个供用户自行核实的关键词或权威数据库方向。")
+            sb.append("\n请结合已有科学共识与统计逻辑，在 sections 中新增键名 \"待核查清单\"：")
+            sb.append("逐条指出是否存在违背共识、伪科学、偷换相关性或缺少一手数据的问题，标注可验证性等级（高/中/低），并给出 1–2 个供用户自行核实的关键词或权威数据库方向。")
         }
         return sb.toString()
     }
