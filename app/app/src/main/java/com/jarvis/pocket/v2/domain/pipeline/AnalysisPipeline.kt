@@ -9,6 +9,7 @@ import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.DuplicateHit
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
 import com.jarvis.pocket.v2.domain.model.JsonExtractor
+import com.jarvis.pocket.v2.domain.model.LlmUsage
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.net.CancelToken
@@ -93,6 +94,7 @@ interface PipelinePorts {
         cancelToken: CancelToken?
     ): String
     fun onExcellentSaved(itemId: Long)
+    fun consumeLastUsage(): LlmUsage? = null
     fun log(msg: String)
     fun nowMs(): Long = System.currentTimeMillis()
 }
@@ -143,6 +145,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         cancelToken: CancelToken? = null
     ): AnalyzeResult {
         cancelToken?.checkCancelled()
+        val startedAt = ports.nowMs()
         val skill = pickSkill(skillId)
         val preset = ports.currentPreset()
 
@@ -168,7 +171,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             if (vision != null && skill != null) {
                 val visionRes = tryAnalyzeWithVision(
                     appName, title, url, source, skill, skillId, vision, mediaPaths, rawText,
-                    attachItemId, skipDedupe, onDuplicate, cancelToken
+                    attachItemId, skipDedupe, onDuplicate, cancelToken, startedAt
                 )
                 if (visionRes != null) return visionRes
                 ports.log("看图模型不可用或未返回有效结构，自动降级至文本/OCR 管线")
@@ -178,7 +181,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                 if (ocrRaw.isBlank()) {
                     val id = attachItemId ?: saveUnanalyzedItem(appName, title, url, "", "", source, mediaPaths, "")
                     val useSkill = skill
-                    val msg = if (vision == null) "图片文字过少，建议在设置中开启「DeepSeek 原生看图」或免费「智谱看图」"
+                    val msg = if (vision == null) "图片文字过少，可在设置中配置免费「智谱看图」或「硅基流动视觉」"
                     else "图片识别未读出有效内容，可在卡片页重试"
                     val card = simpleCard(msg)
                     ports.saveAnalysis(id, useSkill?.id ?: "none", "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
@@ -283,9 +286,10 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
 
         val shouldRoute = skillId.isNullOrBlank() &&
             (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric) || automation.autoFactCheck || searchCfg.autoFactCheck)
+        var totalUsage = LlmUsage()
         val routeDecision: RouteDecision? = if (shouldRoute) {
             try {
-                classifyContent(
+                val (dec, rUsage) = classifyContent(
                     preset = preset,
                     allSkills = allSkills,
                     allRubrics = allRubrics,
@@ -295,6 +299,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                     cleanText = cleanText,
                     cancelToken = cancelToken
                 )
+                totalUsage += rUsage
+                dec
             } catch (e: LlmError) {
                 if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, useSkill)
                 ContentRouter.heuristicClassify(detectedApp, resolvedTitle, cleanText)
@@ -309,32 +315,17 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             ContentRouter.resolveRubric(routeDecision, allRubrics, ports.activeRubric(), automation.autoSelectRubric)
         } else null
 
-        var verifyBlock = ""
-        val evidences = ArrayList<SearchEvidence>()
-        if (routeDecision != null && routeDecision.category.needsWebVerify &&
-            (automation.autoFactCheck || searchCfg.autoFactCheck)
-        ) {
-            val queries = routeDecision.verifyClaims
-                .ifEmpty { listOfNotNull(resolvedTitle.take(40).ifBlank { null }) }
-                .take(2)
-            if (searchCfg.isReady && queries.isNotEmpty()) {
-                val seenUrls = HashSet<String>()
-                for (q in queries) {
-                    val found = runCatching { ports.searchWeb(q, searchCfg) }.getOrDefault(emptyList())
-                    for (ev in found) {
-                        if (ev.url.isNotBlank() && seenUrls.add(ev.url)) {
-                            evidences.add(ev)
-                            if (evidences.size >= 5) break
-                        }
-                    }
-                    if (evidences.size >= 5) break
-                }
-            }
-            verifyBlock = FactCheckHelper.buildPromptBlock(queries, evidences, attemptedWebSearch = searchCfg.isReady)
-        }
+        val (verifyBlock, evidences) = runFactCheckIfNeeded(
+            routeDecision = routeDecision,
+            automation = automation,
+            searchCfg = searchCfg,
+            fallbackQuery = resolvedTitle.take(40)
+        )
 
         val truncated = cleanText.take(effectiveSkill.maxChars)
         val modelToUse = effectiveSkill.model.ifBlank { preset.model }
+        val allowTitleBackfill = titleWasInferred ||
+            (source == "a11y" && ContentCleaner.isLikelyWeakOrTruncatedTitle(resolvedTitle, cleanText))
 
         var lastErr = ""
         for (attempt in 0..1) {
@@ -353,6 +344,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                     preset.baseUrl, preset.apiKey, modelToUse,
                     sys, userPrompt, effectiveSkill.maxTokens, tempToUse, cancelToken
                 )
+                ports.consumeLastUsage()?.let { totalUsage += it }
                 val card = JsonExtractor.extract(rawResp)
                     ?: throw LlmError(LlmErrorKind.PARSE, "模型未返回 JSON")
                 return finalizeModelCard(
@@ -365,7 +357,9 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                     routeDecision = routeDecision,
                     evidences = evidences,
                     currentTitle = resolvedTitle,
-                    allowTitleBackfill = titleWasInferred
+                    allowTitleBackfill = allowTitleBackfill,
+                    elapsedMs = (ports.nowMs() - startedAt).coerceAtLeast(0L),
+                    usage = totalUsage
                 )
             } catch (e: LlmError) {
                 if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, effectiveSkill)
@@ -446,21 +440,24 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         attachItemId: Long?,
         skipDedupe: Boolean,
         onDuplicate: ((DuplicateHit) -> Boolean)?,
-        cancelToken: CancelToken?
+        cancelToken: CancelToken?,
+        startedAt: Long
     ): AnalyzeResult? {
         val scoringState = ports.scoringPluginState()
         val automation = ports.automationConfig()
+        val searchCfg = ports.searchConfig()
         val allSkills = ports.loadSkills()
         val allRubrics = ports.loadRubrics()
         val preset = ports.currentPreset()
         val cleanSeed = if (fallbackRawText.isNotBlank()) ContentCleaner.clean(fallbackRawText, appName).cleanText else ""
 
+        var totalUsage = LlmUsage()
         val shouldRoute = explicitSkillId.isNullOrBlank() &&
-            (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric))
+            (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric) || automation.autoFactCheck || searchCfg.autoFactCheck)
         val routeDecision: RouteDecision? = if (shouldRoute) {
             if (cleanSeed.length >= 25 && preset != null && preset.isReady) {
                 try {
-                    classifyContent(
+                    val (dec, rUsage) = classifyContent(
                         preset = preset,
                         allSkills = allSkills,
                         allRubrics = allRubrics,
@@ -470,6 +467,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                         cleanText = cleanSeed,
                         cancelToken = cancelToken
                     )
+                    totalUsage += rUsage
+                    dec
                 } catch (e: LlmError) {
                     if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(attachItemId ?: -1L, skill)
                     ContentRouter.heuristicClassify(appName, title, cleanSeed)
@@ -487,27 +486,55 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             ContentRouter.resolveRubric(routeDecision, allRubrics, ports.activeRubric(), automation.autoSelectRubric)
         } else null
 
-        val sys = effectiveSkill.systemPrompt +
+        val (verifyBlock, evidences) = runFactCheckIfNeeded(
+            routeDecision = routeDecision,
+            automation = automation,
+            searchCfg = searchCfg,
+            fallbackQuery = title.ifBlank { cleanSeed.take(40) }.take(40)
+        )
+
+        val baseSys = effectiveSkill.systemPrompt +
             OUTPUT_SHAPE +
             (if (rubric != null) RubricMath.buildPromptInstruction(rubric) else "") +
+            verifyBlock +
             "\n\n如果图片里包含可读正文，请在 JSON 中额外顺带输出 \"extractedText\":\"图片里的完整干净正文（去掉界面点赞收藏按钮噪声）\"。"
+        val tempToUse = if (rubric != null) 0.0 else effectiveSkill.temperature.coerceIn(0.0, 0.2)
+        val userPrompt = "请读取图片中的所有文字与图表信息，按规则生成结构化 JSON。\n" +
+            effectiveSkill.userTemplate.replace("{{text}}", "（请直接读取图片内容）")
+
+        var card: JSONObject? = null
+        for (attempt in 0..1) {
+            cancelToken?.checkCancelled()
+            try {
+                val retryHint = if (attempt == 0) "" else "\n\n上一次未输出合法 JSON，请严格只返回一个 JSON 对象。"
+                val rawResp = ports.chatVision(
+                    baseUrl = vision.baseUrl,
+                    apiKey = vision.apiKey,
+                    model = vision.model,
+                    system = baseSys + retryHint,
+                    user = userPrompt,
+                    mediaPaths = mediaPaths.take(4),
+                    maxTokens = effectiveSkill.maxTokens,
+                    temperature = tempToUse,
+                    cancelToken = cancelToken
+                )
+                ports.consumeLastUsage()?.let { totalUsage += it }
+                card = JsonExtractor.extract(rawResp)
+                if (card != null) break
+            } catch (e: LlmError) {
+                if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(attachItemId ?: -1L, effectiveSkill)
+                ports.log("看图调用失败：${e.message}")
+                if (LlmErrorClassifier.isFatalForJsonRetry(e)) return null
+            } catch (e: Exception) {
+                ports.log("看图异常：${e.message}")
+                return null
+            }
+        }
+        val parsedCard = card ?: return null
+
         return try {
-            val tempToUse = if (rubric != null) 0.0 else effectiveSkill.temperature.coerceIn(0.0, 0.2)
-            val rawResp = ports.chatVision(
-                baseUrl = vision.baseUrl,
-                apiKey = vision.apiKey,
-                model = vision.model,
-                system = sys,
-                user = "请读取图片中的所有文字与图表信息，按规则生成结构化 JSON。\n" +
-                    effectiveSkill.userTemplate.replace("{{text}}", "（请直接读取图片内容）"),
-                mediaPaths = mediaPaths.take(4),
-                maxTokens = effectiveSkill.maxTokens,
-                temperature = tempToUse,
-                cancelToken = cancelToken
-            )
-            val card = JsonExtractor.extract(rawResp) ?: return null
-            val fromVision = ContentCleaner.clean(card.optString("extractedText"), appName).cleanText
-            card.remove("extractedText")
+            val fromVision = ContentCleaner.clean(parsedCard.optString("extractedText"), appName).cleanText
+            parsedCard.remove("extractedText")
             val cleanFallback = cleanSeed
             val cleanFinal = when {
                 fromVision.isBlank() -> cleanFallback
@@ -517,7 +544,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             val rawFinal = fallbackRawText.ifBlank { fromVision }
             val titleWasInferred = title.isBlank()
             val finalTitle = title.ifBlank {
-                card.optString("title").trim().take(50)
+                parsedCard.optString("title").trim().take(50)
                     .ifBlank { inferTitle(cleanFinal) }
                     .ifBlank { "图片内容" }
             }
@@ -540,25 +567,58 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                 appName.ifBlank { "图片" }, finalTitle, url, DedupeEngine.canonicalUrl(url),
                 cleanFinal, rawFinal, mediaPaths, ""
             )
+            val allowTitleBackfill = titleWasInferred ||
+                (source == "a11y" && ContentCleaner.isLikelyWeakOrTruncatedTitle(finalTitle, cleanFinal))
             finalizeModelCard(
                 itemId = itemId,
                 skill = effectiveSkill,
                 rubric = rubric,
-                card = card,
+                card = parsedCard,
                 modelUsed = vision.model,
                 isNewItem = attachItemId == null,
                 routeDecision = routeDecision,
+                evidences = evidences,
                 currentTitle = finalTitle,
-                allowTitleBackfill = titleWasInferred
+                allowTitleBackfill = allowTitleBackfill,
+                elapsedMs = (ports.nowMs() - startedAt).coerceAtLeast(0L),
+                usage = totalUsage
             )
-        } catch (e: LlmError) {
-            if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(attachItemId ?: -1L, effectiveSkill)
-            ports.log("看图调用失败：${e.message}")
-            null
         } catch (e: Exception) {
-            ports.log("看图异常：${e.message}")
+            ports.log("看图后处理异常：${e.message}")
             null
         }
+    }
+
+    private fun runFactCheckIfNeeded(
+        routeDecision: RouteDecision?,
+        automation: AutomationConfig,
+        searchCfg: SearchConfig,
+        fallbackQuery: String
+    ): Pair<String, List<SearchEvidence>> {
+        if (routeDecision == null || !routeDecision.category.needsWebVerify ||
+            (!automation.autoFactCheck && !searchCfg.autoFactCheck)
+        ) {
+            return "" to emptyList()
+        }
+        val queries = routeDecision.verifyClaims
+            .ifEmpty { listOfNotNull(fallbackQuery.trim().ifBlank { null }) }
+            .take(2)
+        val evidences = ArrayList<SearchEvidence>()
+        if (searchCfg.isReady && queries.isNotEmpty()) {
+            val seenUrls = HashSet<String>()
+            for (q in queries) {
+                val found = runCatching { ports.searchWeb(q, searchCfg) }.getOrDefault(emptyList())
+                for (ev in found) {
+                    if (ev.url.isNotBlank() && seenUrls.add(ev.url)) {
+                        evidences.add(ev)
+                        if (evidences.size >= 5) break
+                    }
+                }
+                if (evidences.size >= 5) break
+            }
+        }
+        val block = FactCheckHelper.buildPromptBlock(queries, evidences, attemptedWebSearch = searchCfg.isReady)
+        return block to evidences
     }
 
     private fun buildDedupeResult(hit: DuplicateHit): AnalyzeResult {
@@ -593,7 +653,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         title: String,
         cleanText: String,
         cancelToken: CancelToken?
-    ): RouteDecision {
+    ): Pair<RouteDecision, LlmUsage> {
         return try {
             cancelToken?.checkCancelled()
             val sys = ContentRouter.buildDynamicClassifierSystemPrompt(allSkills, allRubrics, includeRubrics)
@@ -607,14 +667,16 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                 temperature = 0.0,
                 cancelToken = cancelToken
             )
-            ContentRouter.parseDecision(raw) ?: ContentRouter.heuristicClassify(appName, title, cleanText)
+            val usage = ports.consumeLastUsage() ?: LlmUsage()
+            val dec = ContentRouter.parseDecision(raw) ?: ContentRouter.heuristicClassify(appName, title, cleanText)
+            dec to usage
         } catch (e: LlmError) {
             if (e.kind == LlmErrorKind.CANCELLED) throw e
             ports.log("智能分类回退规则：${e.message}")
-            ContentRouter.heuristicClassify(appName, title, cleanText)
+            ContentRouter.heuristicClassify(appName, title, cleanText) to LlmUsage()
         } catch (e: Exception) {
             ports.log("智能分类回退规则：${e.message}")
-            ContentRouter.heuristicClassify(appName, title, cleanText)
+            ContentRouter.heuristicClassify(appName, title, cleanText) to LlmUsage()
         }
     }
 
@@ -628,7 +690,9 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         routeDecision: RouteDecision? = null,
         evidences: List<SearchEvidence> = emptyList(),
         currentTitle: String = "",
-        allowTitleBackfill: Boolean = false
+        allowTitleBackfill: Boolean = false,
+        elapsedMs: Long = 0L,
+        usage: LlmUsage = LlmUsage()
     ): AnalyzeResult {
         val aiTitle = card.optString("title").trim().take(50)
         if (aiTitle.length >= 4 && (allowTitleBackfill || currentTitle.isBlank() || currentTitle == "图片内容")) {
@@ -643,6 +707,14 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         card.put("total", total)
         card.put("grade", grade)
         card.put("tierTone", tone.key)
+        card.put(
+            "meta", JSONObject()
+                .put("model", modelUsed)
+                .put("elapsedMs", elapsedMs)
+                .put("promptTokens", usage.promptTokens)
+                .put("completionTokens", usage.completionTokens)
+                .put("totalTokens", usage.totalTokens)
+        )
         if (routeDecision != null) {
             card.put("routedCategory", routeDecision.category.label)
             card.put("routedCategoryId", routeDecision.category.id)

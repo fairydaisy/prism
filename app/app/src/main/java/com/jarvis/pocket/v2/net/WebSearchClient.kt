@@ -1,5 +1,6 @@
 package com.jarvis.pocket.v2.net
 
+import com.jarvis.pocket.v2.domain.net.UrlGuard
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchEvidence
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
@@ -250,6 +251,12 @@ object WebSearchClient {
     }
 
     private fun postJson(endpoint: String, jsonBody: String, bearerToken: String?): String? {
+        if (!bearerToken.isNullOrBlank()) {
+            UrlGuard.validateCredentialUrl(endpoint)?.let { err ->
+                Logx.i("web search blocked unsafe url: $err")
+                return null
+            }
+        }
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"

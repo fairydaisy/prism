@@ -1,6 +1,7 @@
 package com.jarvis.pocket.v2.net
 
 import android.util.Base64
+import com.jarvis.pocket.v2.domain.model.LlmUsage
 import com.jarvis.pocket.v2.domain.net.CancelToken
 import com.jarvis.pocket.v2.domain.net.LlmError
 import com.jarvis.pocket.v2.domain.net.LlmErrorClassifier
@@ -17,6 +18,13 @@ import java.net.URL
 object LlmClient {
 
     private const val MAX_TRANSIENT_RETRIES = 2
+    private val lastCallUsage = ThreadLocal<LlmUsage?>()
+
+    fun consumeLastUsage(): LlmUsage? {
+        val u = lastCallUsage.get()
+        lastCallUsage.set(null)
+        return u
+    }
 
     fun chat(
         baseUrl: String,
@@ -84,12 +92,30 @@ object LlmClient {
             .put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", parts))
 
-        val payload = JSONObject()
-            .put("model", model)
-            .put("messages", messages)
-            .put("max_tokens", maxTokens)
-            .put("temperature", temperature)
-        return postWithRetry(baseUrl, apiKey, payload, cancelToken)
+        var useSeed = temperature <= 0.001
+        var lastError: LlmError? = null
+        for (attempt in 0..1) {
+            cancelToken?.checkCancelled()
+            val payload = JSONObject()
+                .put("model", model)
+                .put("messages", messages)
+                .put("max_tokens", maxTokens)
+                .put("temperature", temperature)
+            if (useSeed) payload.put("seed", 42)
+            try {
+                return postWithRetry(baseUrl, apiKey, payload, cancelToken)
+            } catch (e: LlmError) {
+                lastError = e
+                if (e.kind == LlmErrorKind.CANCELLED) throw e
+                val msg = (e.message ?: "").lowercase()
+                if (useSeed && (msg.contains("seed") || e.kind == LlmErrorKind.BAD_REQUEST)) {
+                    useSeed = false
+                    continue
+                }
+                throw e
+            }
+        }
+        throw lastError ?: LlmError("看图请求失败")
     }
 
     private fun once(
@@ -182,7 +208,14 @@ object LlmClient {
             }
             if (body.isBlank()) throw LlmError(LlmErrorKind.PARSE, "空响应")
             return try {
-                val choices = JSONObject(body).getJSONArray("choices")
+                val root = JSONObject(body)
+                root.optJSONObject("usage")?.let { u ->
+                    val pt = u.optInt("prompt_tokens", 0)
+                    val ct = u.optInt("completion_tokens", 0)
+                    val tt = u.optInt("total_tokens", pt + ct)
+                    lastCallUsage.set(LlmUsage(pt, ct, tt))
+                } ?: lastCallUsage.set(null)
+                val choices = root.getJSONArray("choices")
                 choices.getJSONObject(0).getJSONObject("message").optString("content")
             } catch (_: Exception) {
                 throw LlmError(LlmErrorKind.PARSE, "响应解析失败: " + body.take(180))

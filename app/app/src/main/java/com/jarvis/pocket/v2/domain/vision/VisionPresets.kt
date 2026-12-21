@@ -16,9 +16,6 @@ data class VisionPresetTemplate(
 
 object VisionPresets {
 
-    const val DEEPSEEK_VISION_BASE = "https://api.deepseek.com/v1"
-    const val DEEPSEEK_VISION_MODEL = "deepseek-flash"
-
     const val ZHIPU_VISION_BASE = "https://open.bigmodel.cn/api/paas/v4"
     const val ZHIPU_VISION_MODEL = "glm-4v-flash"
 
@@ -27,11 +24,11 @@ object VisionPresets {
 
     fun templates(): List<VisionPresetTemplate> = listOf(
         VisionPresetTemplate(
-            kind = VisionProviderKind.DEEPSEEK_REUSE,
-            title = "DeepSeek 原生看图",
-            subtitle = "复用主 DeepSeek Key · deepseek-flash",
-            defaultBaseUrl = DEEPSEEK_VISION_BASE,
-            defaultModel = DEEPSEEK_VISION_MODEL,
+            kind = VisionProviderKind.OCR_ONLY,
+            title = "仅本地离线 OCR（推荐默认）",
+            subtitle = "零报错零额外 Key，适合截图与图文",
+            defaultBaseUrl = "",
+            defaultModel = "",
             requiresSeparateKey = false
         ),
         VisionPresetTemplate(
@@ -57,14 +54,6 @@ object VisionPresets {
             defaultBaseUrl = "",
             defaultModel = "",
             requiresSeparateKey = true
-        ),
-        VisionPresetTemplate(
-            kind = VisionProviderKind.OCR_ONLY,
-            title = "仅本地离线 OCR",
-            subtitle = "不消耗额度，适合纯白底截屏文字",
-            defaultBaseUrl = "",
-            defaultModel = "",
-            requiresSeparateKey = false
         )
     )
 
@@ -78,27 +67,15 @@ object VisionPresets {
     )
 
     /**
-     * 解析实际有效的看图端点；若勾选 DeepSeek 复用，则自动查找当前或任意已配的 DeepSeek Key 并切到 deepseek-flash。
+     * 解析实际有效的看图端点；默认 OCR_ONLY 返回 null，仅在用户配置有效视觉模型时走多模态。
      */
     fun resolve(
         cfg: VisionConfig,
-        presets: List<ModelPreset>,
-        currentMain: ModelPreset?
+        @Suppress("UNUSED_PARAMETER") presets: List<ModelPreset>,
+        @Suppress("UNUSED_PARAMETER") currentMain: ModelPreset?
     ): EffectiveVisionEndpoint? {
         return when (cfg.kind) {
             VisionProviderKind.OCR_ONLY -> null
-            VisionProviderKind.DEEPSEEK_REUSE -> {
-                val dsPreset = when {
-                    currentMain != null && isDeepSeekPreset(currentMain) && currentMain.apiKey.isNotBlank() -> currentMain
-                    else -> presets.firstOrNull { isDeepSeekPreset(it) && it.apiKey.isNotBlank() }
-                }
-                val key = dsPreset?.apiKey?.takeIf { it.isNotBlank() }
-                    ?: cfg.apiKey.takeIf { it.isNotBlank() }
-                    ?: return null
-                val base = cfg.baseUrl.ifBlank { DEEPSEEK_VISION_BASE }
-                val model = cfg.model.ifBlank { DEEPSEEK_VISION_MODEL }
-                EffectiveVisionEndpoint(base, key, model)
-            }
             VisionProviderKind.ZHIPU_FREE,
             VisionProviderKind.SILICONFLOW,
             VisionProviderKind.CUSTOM -> {
@@ -111,7 +88,4 @@ object VisionPresets {
             }
         }
     }
-
-    private fun isDeepSeekPreset(p: ModelPreset): Boolean =
-        p.id.contains("deepseek", ignoreCase = true) || p.baseUrl.contains("api.deepseek.com", ignoreCase = true)
 }

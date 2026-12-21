@@ -117,9 +117,9 @@ object SettingsStore {
 
     fun visionConfig(ctx: Context): VisionConfig {
         val p = sp(ctx)
-        val kindName = p.getString("vision_kind", VisionProviderKind.DEEPSEEK_REUSE.name)
+        val kindName = p.getString("vision_kind", VisionProviderKind.OCR_ONLY.name)
         val kind = runCatching { VisionProviderKind.valueOf(kindName ?: "") }
-            .getOrDefault(VisionProviderKind.DEEPSEEK_REUSE)
+            .getOrDefault(VisionProviderKind.OCR_ONLY)
         return VisionConfig(
             kind = kind,
             baseUrl = p.getString("vision_base", "") ?: "",
@@ -272,7 +272,8 @@ object SettingsStore {
                     autoFactCheck = true
                 )
             )
-            setAutoReadEnabled(ctx, true)
+            // 无人驾驶解耦「切入应用自动读」：开启无障碍通道供悬浮球点按，不强制自动抓读
+            setAutoReadEnabled(ctx, false)
             setOrbDismissed(ctx, false)
             RubricStore.setPluginEnabled(ctx, true)
             val ns = noteSync(ctx)

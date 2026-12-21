@@ -13,7 +13,9 @@ import com.jarvis.pocket.v2.capture.FloatingOrbService
 import com.jarvis.pocket.v2.capture.ReadAccessibilityService
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.ui.theme.JarvisV2Theme
+import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.Notifier
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
@@ -24,7 +26,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLinkItemId = intent?.getLongExtra(Notifier.EXTRA_ITEM_ID, -1L) ?: -1L
-        applyLaunchAutomation()
+        applyLaunchAutomation(isColdLaunch = true)
+        Executors.newSingleThreadExecutor().execute {
+            MediaFiles.cleanupUnreferenced(applicationContext, days = 3)
+        }
         setContent {
             JarvisV2Theme {
                 AppShell(
@@ -45,27 +50,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyLaunchAutomation()
+        applyLaunchAutomation(isColdLaunch = false)
         vm.refreshRuntimeStatus()
         vm.reloadAll()
     }
 
-    private fun applyLaunchAutomation() {
+    private fun applyLaunchAutomation(isColdLaunch: Boolean) {
         val auto = SettingsStore.automation(this)
-        if (auto.autoOrbOnLaunch &&
-            FloatingOrbService.instance == null &&
-            FloatingOrbService.canOverlay(this) &&
-            !SettingsStore.isOrbDismissed(this)
-        ) {
-            startService(Intent(this, FloatingOrbService::class.java))
+        if (auto.autoOrbOnLaunch && FloatingOrbService.canOverlay(this)) {
+            if (isColdLaunch) SettingsStore.setOrbDismissed(this, false)
+            if (FloatingOrbService.instance == null && !SettingsStore.isOrbDismissed(this)) {
+                runCatching { startService(Intent(this, FloatingOrbService::class.java)) }
+            }
         }
-        if (auto.autoReadOnLaunch) {
-            if (!SettingsStore.isAutoReadEnabled(this)) {
-                SettingsStore.setAutoReadEnabled(this, true)
-            }
-            if (!ReadAccessibilityService.isEnabled(this)) {
-                ReadAccessibilityService.autoToggle(this, true)
-            }
+        // 只自动开启无障碍通道供悬浮球点按用，不强制开启「切入应用自动读」
+        if (auto.autoReadOnLaunch && !ReadAccessibilityService.isEnabled(this)) {
+            ReadAccessibilityService.autoToggle(this, true)
         }
     }
 }

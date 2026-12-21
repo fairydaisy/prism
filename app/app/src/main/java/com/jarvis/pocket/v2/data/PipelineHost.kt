@@ -9,15 +9,18 @@ import com.jarvis.pocket.v2.domain.model.ArchiveItem
 import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.DuplicateHit
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
+import com.jarvis.pocket.v2.domain.model.LlmUsage
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.net.CancelToken
 import com.jarvis.pocket.v2.domain.net.ParsedPage
 import com.jarvis.pocket.v2.domain.pipeline.AnalysisPipeline
 import com.jarvis.pocket.v2.domain.pipeline.PipelinePorts
+import com.jarvis.pocket.v2.domain.scoring.RubricJson
 import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.scoring.TierTone
+import com.jarvis.pocket.v2.domain.skill.SkillText
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchEvidence
 import com.jarvis.pocket.v2.net.LinkFetcher
@@ -118,6 +121,7 @@ object PipelineHost {
             ): String = LlmClient.chatVision(baseUrl, apiKey, model, system, user, mediaPaths, maxTokens, temperature, cancelToken)
 
             override fun onExcellentSaved(itemId: Long) = NoteSyncClient.pushQuietly(appCtx, itemId)
+            override fun consumeLastUsage(): LlmUsage? = LlmClient.consumeLastUsage()
             override fun log(msg: String) = Logx.i(msg)
         })
     }
@@ -160,19 +164,63 @@ object PipelineHost {
             summary.add("模型预设 ${merged.size} 条")
         }
         b.vision?.let { v ->
-            SettingsStore.saveVisionConfig(ctx, v)
-            summary.add("看图配置 (${v.kind.label})")
+            val existing = SettingsStore.visionConfig(ctx)
+            val merged = if (v.apiKey.isBlank() && v.kind == existing.kind && existing.apiKey.isNotBlank()) {
+                v.copy(apiKey = existing.apiKey)
+            } else v
+            SettingsStore.saveVisionConfig(ctx, merged)
+            summary.add("看图配置 (${merged.kind.label})")
         }
         if (b.parseEndpoint.isNotBlank()) SettingsStore.setParseEndpoint(ctx, b.parseEndpoint)
         if (b.zhihuCookie.isNotBlank()) SettingsStore.setZhihuCookie(ctx, b.zhihuCookie)
         if (b.xhsCookie.isNotBlank()) SettingsStore.setXhsCookie(ctx, b.xhsCookie)
+        if (b.biliCookie.isNotBlank()) SettingsStore.setBiliCookie(ctx, b.biliCookie)
         b.autoRead?.let { SettingsStore.setAutoReadEnabled(ctx, it) }
-        b.noteSync?.let { SettingsStore.saveNoteSync(ctx, it) }
+        b.orbStyle?.let { SettingsStore.setOrbAppearance(ctx, it) }
+        b.automation?.let {
+            SettingsStore.saveAutomation(ctx, it)
+            summary.add("自动化设置")
+        }
+        b.searchConfig?.let { s ->
+            val existing = SettingsStore.searchConfig(ctx)
+            val merged = if (s.apiKey.isBlank() && s.kind == existing.kind && existing.apiKey.isNotBlank()) {
+                s.copy(apiKey = existing.apiKey)
+            } else s
+            SettingsStore.saveSearchConfig(ctx, merged)
+            summary.add("事实核查")
+        }
+        b.videoConfig?.let { vc ->
+            val existing = SettingsStore.videoConfig(ctx)
+            val merged = if (vc.apiKey.isBlank() && vc.mode == existing.mode && existing.apiKey.isNotBlank()) {
+                vc.copy(apiKey = existing.apiKey)
+            } else vc
+            SettingsStore.saveVideoConfig(ctx, merged)
+            summary.add("视频解析")
+        }
+        b.readWhitelist?.let { wl ->
+            wl.forEach { (pkg, enabled) -> SettingsStore.setReadWhitelistApp(ctx, pkg, enabled) }
+            summary.add("读屏白名单")
+        }
+        b.noteSync?.let { ns ->
+            val existing = SettingsStore.noteSync(ctx)
+            val merged = ns.copy(
+                flomoUrl = ns.flomoUrl.ifBlank { existing.flomoUrl },
+                webhookToken = ns.webhookToken.ifBlank { existing.webhookToken }
+            )
+            SettingsStore.saveNoteSync(ctx, merged)
+            summary.add("笔记联动")
+        }
         if (b.skills.isNotEmpty()) {
             for (s in b.skills) SkillStore.save(ctx, s)
             if (b.activeSkillId.isNotBlank()) SkillStore.activate(ctx, b.activeSkillId)
             summary.add("技能 ${b.skills.size} 个")
         }
+        if (b.rubrics.isNotEmpty()) {
+            for (r in b.rubrics) RubricStore.save(ctx, r)
+            summary.add("评分方案 ${b.rubrics.size} 套")
+        }
+        b.scoringPluginEnabled?.let { RubricStore.setPluginEnabled(ctx, it) }
+        if (b.activeRubricId.isNotBlank()) RubricStore.setActiveRubric(ctx, b.activeRubricId)
         return Result.success(summary.joinToString(" · ").ifBlank { "配置已导入" })
     }
 
@@ -207,10 +255,11 @@ object PipelineHost {
         val v = SettingsStore.visionConfig(ctx)
         root.put(
             "vision", JSONObject()
+                .put("kind", v.kind.name)
                 .put("baseUrl", v.baseUrl)
                 .put("apiKey", if (includeSecrets) v.apiKey else "")
                 .put("model", v.model)
-                .put("reuseMain", v.kind.name == "DEEPSEEK_REUSE")
+                .put("reuseMain", false)
         )
         root.put(
             "resolve", JSONObject()
@@ -245,6 +294,41 @@ object PipelineHost {
                 .put("apiKey", if (includeSecrets) vc.apiKey else "")
                 .put("model", vc.model)
         )
+        val wlObj = JSONObject()
+        SettingsStore.readWhitelist(ctx).forEach { (pkg, enabled) -> wlObj.put(pkg, enabled) }
+        root.put("readWhitelist", wlObj)
+
+        val ns = SettingsStore.noteSync(ctx)
+        root.put(
+            "noteSync", JSONObject()
+                .put("mode", ns.mode.name)
+                .put("obsidianVault", ns.obsidianVault)
+                .put("obsidianFolder", ns.obsidianFolder)
+                .put("flomoUrl", if (includeSecrets) ns.flomoUrl else "")
+                .put("webhookUrl", ns.webhookUrl)
+                .put("webhookToken", if (includeSecrets) ns.webhookToken else "")
+                .put("autoHigh", ns.autoHigh)
+        )
+
+        val skillsArr = JSONArray()
+        for (s in SkillStore.all(ctx)) {
+            skillsArr.put(JSONObject().put("id", s.id).put("text", SkillText.toText(s)))
+        }
+        root.put("skills", skillsArr)
+        root.put("skillPrefs", JSONObject().put("default", SettingsStore.activeSkillId(ctx)))
+
+        val scoringSt = RubricStore.pluginState(ctx)
+        root.put(
+            "scoringPlugin", JSONObject()
+                .put("enabled", scoringSt.enabled)
+                .put("activeRubricId", scoringSt.activeRubricId)
+        )
+        val rubricsArr = JSONArray()
+        for (r in RubricStore.all(ctx)) {
+            rubricsArr.put(RubricJson.toJson(r))
+        }
+        root.put("rubrics", rubricsArr)
+        root.put("orbStyle", SettingsStore.orbAppearance(ctx).name)
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)
     }

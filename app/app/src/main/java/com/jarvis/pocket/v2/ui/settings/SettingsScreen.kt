@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ControlCamera
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Key
@@ -39,11 +38,14 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -73,6 +75,7 @@ import com.jarvis.pocket.v2.domain.model.VisionProviderKind
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import com.jarvis.pocket.v2.domain.vision.VisionPresets
+import com.jarvis.pocket.v2.net.ProbeResult
 import com.jarvis.pocket.v2.ui.AppUiState
 import com.jarvis.pocket.v2.ui.AppViewModel
 import com.jarvis.pocket.v2.ui.components.HairlineDivider
@@ -127,11 +130,10 @@ fun SettingsScreen(
         else -> "${curPreset.name} · ${curPreset.model}"
     }
     val visionValue = when (ui.visionConfig.kind) {
-        VisionProviderKind.DEEPSEEK_REUSE -> "DeepSeek · deepseek-flash"
+        VisionProviderKind.OCR_ONLY -> "仅本地 OCR"
         VisionProviderKind.ZHIPU_FREE -> "智谱 · glm-4v-flash"
         VisionProviderKind.SILICONFLOW -> "硅基流动"
         VisionProviderKind.CUSTOM -> ui.visionConfig.model.ifBlank { "自定义" }
-        VisionProviderKind.OCR_ONLY -> "仅本地 OCR"
     }
     val videoValue = when (ui.videoConfig.mode) {
         VideoAudioMode.SUBTITLE_DEEPSEEK -> "字幕优先"
@@ -213,7 +215,7 @@ fun SettingsScreen(
                     SearchProviderKind.CUSTOM -> "自定义"
                 }
                 SettingRow(
-                    icon = Icons.Rounded.FactCheck,
+                    icon = Icons.Rounded.Verified,
                     title = "事实核查",
                     value = searchValue,
                     accentValue = ui.searchConfig.isReady,
@@ -276,7 +278,7 @@ fun SettingsScreen(
                 HairlineDivider()
                 SettingRow(
                     icon = Icons.Rounded.AccessibilityNew,
-                    title = "启动自动开读屏",
+                    title = "启动自动开无障碍",
                     value = if (ui.automation.autoReadOnLaunch) "开启" else "关闭",
                     onClick = { vm.setAutoReadOnLaunch(!ui.automation.autoReadOnLaunch) }
                 )
@@ -304,8 +306,8 @@ fun SettingsScreen(
                 HairlineDivider()
                 SettingRow(
                     icon = Icons.Rounded.FileUpload,
-                    title = "导入旧版配置",
-                    value = "dafeiyu-config.json",
+                    title = "导入配置备份",
+                    value = "V1 / V2 JSON",
                     onClick = { importV1Picker.launch(arrayOf("*/*")) }
                 )
                 HairlineDivider()
@@ -396,6 +398,8 @@ fun SettingsScreen(
         var baseUrl by remember(init.id) { mutableStateOf(init.baseUrl) }
         var apiKey by remember(init.id) { mutableStateOf(init.apiKey) }
         var model by remember(init.id) { mutableStateOf(init.model) }
+        var probing by remember(init.id) { mutableStateOf(false) }
+        var probeRes by remember(init.id) { mutableStateOf<ProbeResult?>(null) }
         AlertDialog(
             onDismissRequest = { editingPreset = null },
             title = { Text(init.name) },
@@ -405,6 +409,18 @@ fun SettingsScreen(
                     OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("Base URL") }, singleLine = true)
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API Key") }, singleLine = true)
                     OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true)
+                    ProbeActionRow(
+                        probing = probing,
+                        result = probeRes,
+                        onTest = {
+                            probing = true
+                            probeRes = null
+                            vm.probeMainModel(init.copy(name = name, baseUrl = baseUrl, apiKey = apiKey, model = model)) {
+                                probing = false
+                                probeRes = it
+                            }
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -428,13 +444,15 @@ fun SettingsScreen(
         )
     }
 
-    // ---------- 看图模型配置（内置 DeepSeek 原生看图 / 智谱免费 / 硅基流动 / OCR） ----------
+    // ---------- 看图模型配置（默认本地离线 OCR / 智谱免费 / 硅基流动 / 自定义） ----------
     if (showVisionDialog) {
         val templates = remember { VisionPresets.templates() }
         var kind by remember { mutableStateOf(ui.visionConfig.kind) }
         var vBase by remember { mutableStateOf(ui.visionConfig.baseUrl) }
         var vKey by remember { mutableStateOf(ui.visionConfig.apiKey) }
         var vModel by remember { mutableStateOf(ui.visionConfig.model) }
+        var probing by remember { mutableStateOf(false) }
+        var probeRes by remember { mutableStateOf<ProbeResult?>(null) }
 
         AlertDialog(
             onDismissRequest = { showVisionDialog = false },
@@ -476,6 +494,18 @@ fun SettingsScreen(
                         OutlinedTextField(vKey, { vKey = it }, label = { Text("API Key") }, singleLine = true)
                         OutlinedTextField(vModel, { vModel = it }, label = { Text("Model") }, singleLine = true)
                     }
+                    ProbeActionRow(
+                        probing = probing,
+                        result = probeRes,
+                        onTest = {
+                            probing = true
+                            probeRes = null
+                            vm.probeVision(VisionConfig(kind, vBase, vKey, vModel)) {
+                                probing = false
+                                probeRes = it
+                            }
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -523,6 +553,8 @@ fun SettingsScreen(
         var baseUrl by remember { mutableStateOf(ui.videoConfig.baseUrl) }
         var apiKey by remember { mutableStateOf(ui.videoConfig.apiKey) }
         var model by remember { mutableStateOf(ui.videoConfig.model) }
+        var probing by remember { mutableStateOf(false) }
+        var probeRes by remember { mutableStateOf<ProbeResult?>(null) }
         AlertDialog(
             onDismissRequest = { showVideoDialog = false },
             title = { Text("视频解析配置") },
@@ -572,6 +604,18 @@ fun SettingsScreen(
                         text = "说明：DeepSeek 仅支持文字，有字幕视频默认免费抽字幕给 DeepSeek 分析；抖音无字幕需配合电脑端 parse-server（yt-dlp + ASR）。",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.textMuted
+                    )
+                    ProbeActionRow(
+                        probing = probing,
+                        result = probeRes,
+                        onTest = {
+                            probing = true
+                            probeRes = null
+                            vm.probeVideo(VideoParseConfig(mode, baseUrl, apiKey, model)) {
+                                probing = false
+                                probeRes = it
+                            }
+                        }
                     )
                 }
             },
@@ -624,6 +668,8 @@ fun SettingsScreen(
         var baseUrl by remember { mutableStateOf(ui.searchConfig.baseUrl) }
         var apiKey by remember { mutableStateOf(ui.searchConfig.apiKey) }
         var autoCheck by remember { mutableStateOf(ui.searchConfig.autoFactCheck || ui.automation.autoFactCheck) }
+        var probing by remember { mutableStateOf(false) }
+        var probeRes by remember { mutableStateOf<ProbeResult?>(null) }
         AlertDialog(
             onDismissRequest = { showSearchDialog = false },
             title = { Text("事实核查") },
@@ -654,6 +700,18 @@ fun SettingsScreen(
                         Text("科普/新闻自动核查", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = autoCheck, onCheckedChange = { autoCheck = it }, colors = crispSwitchColors)
                     }
+                    ProbeActionRow(
+                        probing = probing,
+                        result = probeRes,
+                        onTest = {
+                            probing = true
+                            probeRes = null
+                            vm.probeSearch(SearchConfig(kind, baseUrl, apiKey, autoCheck)) {
+                                probing = false
+                                probeRes = it
+                            }
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -716,6 +774,8 @@ fun SettingsScreen(
         var whUrl by remember { mutableStateOf(ui.noteSync.webhookUrl) }
         var whTok by remember { mutableStateOf(ui.noteSync.webhookToken) }
         var autoH by remember { mutableStateOf(ui.noteSync.autoHigh) }
+        var probing by remember { mutableStateOf(false) }
+        var probeRes by remember { mutableStateOf<ProbeResult?>(null) }
 
         AlertDialog(
             onDismissRequest = { showNoteDialog = false },
@@ -752,6 +812,18 @@ fun SettingsScreen(
                         Text("精选自动同步", Modifier.weight(1f))
                         Switch(checked = autoH, onCheckedChange = { autoH = it }, colors = crispSwitchColors)
                     }
+                    ProbeActionRow(
+                        probing = probing,
+                        result = probeRes,
+                        onTest = {
+                            probing = true
+                            probeRes = null
+                            vm.probeNoteSync(NoteSyncConfig(mode, obsVault, obsFolder, flomo, whUrl, whTok, autoH)) {
+                                probing = false
+                                probeRes = it
+                            }
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -810,5 +882,42 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ProbeActionRow(
+    probing: Boolean,
+    result: ProbeResult?,
+    onTest: () -> Unit
+) {
+    val c = JarvisTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = onTest,
+            enabled = !probing,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(34.dp)
+        ) {
+            if (probing) {
+                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("测试中", style = MaterialTheme.typography.labelMedium)
+            } else {
+                Text("测试连接", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (result != null) {
+            Text(
+                text = result.summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (result.ok) c.toneExcellent else c.toneLow,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }

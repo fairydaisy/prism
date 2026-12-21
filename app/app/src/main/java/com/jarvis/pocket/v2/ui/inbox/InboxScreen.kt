@@ -90,8 +90,18 @@ fun InboxScreen(
     val c = JarvisTheme.colors
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var selectedApp by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("") }
     var showFeedSheet by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<ArchiveItem?>(null) }
+
+    LaunchedEffect(searchOpen, query, selectedApp, selectedCategory, ui.items) {
+        if (!searchOpen || (query.isBlank() && selectedApp.isBlank() && selectedCategory.isBlank())) {
+            vm.clearInboxSearch()
+        } else {
+            vm.updateInboxSearch(query, selectedApp, selectedCategory)
+        }
+    }
 
     val scoringEnabled = ui.scoringState.enabled
     val pageCount = if (scoringEnabled) 3 else 2
@@ -159,7 +169,12 @@ fun InboxScreen(
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     searchOpen = !searchOpen
-                    if (!searchOpen) query = ""
+                    if (!searchOpen) {
+                        query = ""
+                        selectedApp = ""
+                        selectedCategory = ""
+                        vm.clearInboxSearch()
+                    }
                 }) {
                     Icon(
                         imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
@@ -170,16 +185,40 @@ fun InboxScreen(
             }
 
             AnimatedVisibility(visible = searchOpen) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("搜索标题、结论或正文", style = MaterialTheme.typography.bodyMedium) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("全文搜索标题、结论或正文", style = MaterialTheme.typography.bodyMedium) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    if (ui.filterApps.isNotEmpty() || ui.filterCategories.isNotEmpty()) {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(ui.filterApps, key = { "app_$it" }) { app ->
+                                FilterChip(
+                                    selected = selectedApp == app,
+                                    onClick = { selectedApp = if (selectedApp == app) "" else app },
+                                    label = { Text(app, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                            items(ui.filterCategories, key = { "cat_$it" }) { cat ->
+                                FilterChip(
+                                    selected = selectedCategory == cat,
+                                    onClick = { selectedCategory = if (selectedCategory == cat) "" else cat },
+                                    label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 筛选胶囊条（与下方 HorizontalPager 双向联动，支持左右滑动切换）
@@ -232,26 +271,22 @@ fun InboxScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { page ->
-                val pageFiltered = remember(ui.items, query, page, scoringEnabled) {
-                    val kw = query.trim().lowercase(Locale.CHINA)
-                    ui.items.filter { item ->
-                        val tabOk = when (page) {
+                val searchActive = searchOpen && (query.isNotBlank() || selectedApp.isNotBlank() || selectedCategory.isNotBlank())
+                val baseList = if (searchActive) (ui.searchResults ?: emptyList()) else ui.items
+                val pageFiltered = remember(baseList, page, scoringEnabled) {
+                    baseList.filter { item ->
+                        when (page) {
                             1 -> item.fav
                             2 -> scoringEnabled && (item.latestTone == TierTone.EXCELLENT || item.latestTotal >= 80)
                             else -> true
                         }
-                        if (!tabOk) return@filter false
-                        if (kw.isEmpty()) return@filter true
-                        (item.title + " " + item.latestOneLine + " " + item.cleanText + " " + item.appName)
-                            .lowercase(Locale.CHINA)
-                            .contains(kw)
                     }
                 }
                 val pageGrouped = remember(pageFiltered) { groupByDay(pageFiltered) }
 
                 if (pageGrouped.isEmpty()) {
                     val emptyTitle = when {
-                        query.isNotBlank() -> "未找到匹配内容"
+                        searchActive -> "未找到匹配内容"
                         page == 1 -> "暂无收藏"
                         page == 2 -> "暂无精选"
                         else -> "收件箱为空"
@@ -259,7 +294,7 @@ fun InboxScreen(
                     EmptyPlaceholder(
                         icon = Icons.Rounded.Inbox,
                         title = emptyTitle,
-                        subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右下角 + 添加，或在其他应用分享到这里",
+                        subtitle = if (searchActive) "换个关键词或筛选条件试试" else "点击右下角 + 添加，或在其他应用分享到这里",
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

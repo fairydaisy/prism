@@ -15,11 +15,10 @@ data class ModelPreset(
 }
 
 enum class VisionProviderKind(val label: String, val badge: String) {
-    DEEPSEEK_REUSE("DeepSeek 原生看图", "复用主 Key · deepseek-flash"),
+    OCR_ONLY("仅本地离线 OCR", "零网络 · ML Kit"),
     ZHIPU_FREE("智谱免费看图", "免费 · glm-4v-flash"),
     SILICONFLOW("硅基流动视觉", "Qwen2.5-VL"),
-    CUSTOM("自定义 OpenAI 视觉", "兼容 /chat/completions"),
-    OCR_ONLY("仅本地离线 OCR", "零网络 · ML Kit")
+    CUSTOM("自定义 OpenAI 视觉", "兼容 /chat/completions")
 }
 
 data class VisionConfig(
@@ -115,8 +114,21 @@ data class ArchiveItem(
     val latestTotal: Int = -1,
     val latestGrade: String = "",
     val latestTone: TierTone? = null,
-    val latestFlags: List<String> = emptyList()
+    val latestFlags: List<String> = emptyList(),
+    val latestCategory: String = ""
 )
+
+data class LlmUsage(
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0
+) {
+    operator fun plus(other: LlmUsage): LlmUsage = LlmUsage(
+        promptTokens = promptTokens + other.promptTokens,
+        completionTokens = completionTokens + other.completionTokens,
+        totalTokens = totalTokens + other.totalTokens
+    )
+}
 
 data class AnalysisRecord(
     val id: Long,

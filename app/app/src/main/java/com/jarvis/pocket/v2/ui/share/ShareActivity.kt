@@ -50,6 +50,9 @@ class ShareActivity : ComponentActivity() {
                 val res = runCatching {
                     PipelineHost.analyze(appCtx, "图片", "", "", "", "share_image", mediaPaths = paths)
                 }.getOrNull()
+                if (res == null || res.reusedFromDedupe) {
+                    MediaFiles.deletePaths(appCtx, paths)
+                }
                 if (res != null) {
                     FloatingOrbService.notifyResult(appCtx, res)
                     Notifier.showResult(appCtx, res, "图片")

@@ -5,6 +5,7 @@ import com.jarvis.pocket.v2.domain.dedupe.DedupeEngine
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
 import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.EffectiveVisionEndpoint
+import com.jarvis.pocket.v2.domain.model.LlmUsage
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.net.CancelToken
@@ -24,7 +25,7 @@ import org.junit.Test
 
 class AnalysisPipelineTest {
 
-    private class FakePorts(
+    private open class FakePorts(
         var scoringEnabled: Boolean = true,
         var visionEndpoint: EffectiveVisionEndpoint? = null,
         var ocrResult: String = "",
@@ -126,6 +127,7 @@ class AnalysisPipelineTest {
             return visionResponse
         }
         override fun onExcellentSaved(itemId: Long) {}
+        override fun consumeLastUsage(): LlmUsage = LlmUsage(promptTokens = 120, completionTokens = 80, totalTokens = 200)
         override fun log(msg: String) {}
         override fun nowMs() = 1_700_000_000_000L
     }
@@ -159,11 +161,11 @@ class AnalysisPipelineTest {
         assertEquals("看图解析成功", res.oneLine)
         assertEquals(72, res.total)
 
-        // 若看图返回非法内容，应降级到本地 OCR + 文本分析
+        // 若看图返回非法内容，会自动 JSON 重试一次（共 3 次视觉调用）后再降级到本地 OCR + 文本分析
         ports.visionResponse = "invalid json"
         ports.ocrResult = "这是从长截图里识别出来的完整文字内容，长度足够触发一次正规认知解析流程，不含噪声。".repeat(2)
         val fallback = pipe.analyze("相册", "", "", "", "image", mediaPaths = listOf("/tmp/b.jpg"))
-        assertEquals(2, ports.visionCalls)
+        assertEquals(3, ports.visionCalls)
         assertEquals(1, ports.chatCalls)
         assertEquals("总结到位", fallback.oneLine)
     }
@@ -190,10 +192,10 @@ class AnalysisPipelineTest {
         assertEquals(0, ports.chatCalls)
         assertEquals("看图解析成功", res1.oneLine)
 
-        // 若看图接口异常或不支持，应自动退回已有 ocrSample 走文本分析（skipDedupe 测纯降级路径）
+        // 若看图接口返回非 JSON 文本，会重试 1 次（共 3 次视觉调用）后自动退回已有 ocrSample 走文本分析
         ports.visionResponse = "HTTP 404 model not found"
         val res2 = pipe.analyze("小红书", "", "", ocrSample, "a11y", mediaPaths = listOf("/tmp/xhs2.jpg"), skipDedupe = true, preferVision = true)
-        assertEquals(2, ports.visionCalls)
+        assertEquals(3, ports.visionCalls)
         assertEquals(1, ports.chatCalls)
         assertEquals("总结到位", res2.oneLine)
     }
@@ -291,5 +293,51 @@ class AnalysisPipelineTest {
         assertEquals(-1, res.total)
         assertEquals("", res.rubricName)
         assertFalse(ports.lastSystemPrompt.contains("附加评分模块"))
+    }
+
+    @Test
+    fun visionPipelineRunsFactCheckRetriesInvalidJsonAndRecordsUsage() {
+        var attempt = 0
+        val ports = object : FakePorts(
+            visionEndpoint = EffectiveVisionEndpoint("https://open.bigmodel.cn/api/paas/v4", "zp-key", "glm-4v-flash"),
+            automation = AutomationConfig(
+                autopilotEnabled = true,
+                autoSelectSkill = true,
+                autoSelectRubric = true,
+                autoFactCheck = true
+            ),
+            searchCfg = SearchConfig(SearchProviderKind.TAVILY, "", "tvly-test", autoFactCheck = true),
+            searchResults = listOf(SearchEvidence("权威科普", "https://example.org/science", "实验综述结论")),
+            routerResponse = """{"category":"science_explainer","reason":"医学科普","claims":["维生素C防感冒"]}""",
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。"))
+        ) {
+            override fun chatVision(
+                baseUrl: String, apiKey: String, model: String, system: String,
+                user: String, mediaPaths: List<String>, maxTokens: Int, temperature: Double, cancelToken: CancelToken?
+            ): String {
+                visionCalls++
+                lastSystemPrompt = system
+                attempt++
+                return if (attempt == 1) "not valid json"
+                else """{"title":"维C防感冒的证据边界","oneLine":"日常预防效果有限","scores":{"F":80,"M":78,"C":76,"R":75},"flags":[],"sections":{"核查":"证据不足"}}"""
+            }
+        }
+        val ocr = "研究表明普通人群日常大剂量补充维生素C并不能显著降低感冒发生率，但在极端寒冷运动场景下可能缩短病程。".repeat(2)
+        val res = AnalysisPipeline(ports).analyze("小红书", "", "", ocr, "a11y", mediaPaths = listOf("/tmp/s1.jpg"), preferVision = true)
+        assertEquals(2, ports.visionCalls)
+        assertEquals(1, ports.searchCalls)
+        assertTrue(ports.lastSystemPrompt.contains("https://example.org/science"))
+        // 1 次路由分类 + 1 次失败看图 + 1 次重试看图 = 3 * 200 tokens
+        assertEquals(600, res.card.optJSONObject("meta")?.optInt("totalTokens"))
+    }
+
+    @Test
+    fun a11yTruncatedTitleIsOverwrittenByAiBackfill() {
+        val ports = FakePorts(
+            chatResponse = """{"title":"为什么睡眠不足会导致判断力下降","oneLine":"核心结论","scores":{"I":80,"L":80,"U":80,"E":80},"flags":[],"sections":{"核心":"论述清晰"}}"""
+        )
+        val body = "研究表明连续一周每晚睡眠少于六小时会削弱前额叶皮层的执行功能与情绪抑制能力，使决策风险偏好明显升高。".repeat(2)
+        AnalysisPipeline(ports).analyze("知乎", "为什么睡眠不足会…", "https://www.zhihu.com/question/12345", body, "a11y")
+        assertEquals("为什么睡眠不足会导致判断力下降", ports.lastUpdatedTitle)
     }
 }

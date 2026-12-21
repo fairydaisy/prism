@@ -69,6 +69,21 @@ object MediaFiles {
         return runCatching { File(p).takeIf { it.isFile }?.readBytes() }.getOrNull()
     }
 
+    fun deletePaths(ctx: Context, paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        runCatching {
+            val base = dir(ctx).canonicalPath + File.separator
+            for (raw in paths) {
+                if (raw.isBlank()) continue
+                val f = File(raw)
+                val canon = runCatching { f.canonicalPath }.getOrNull() ?: continue
+                if (canon.startsWith(base) && f.isFile) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
     fun cleanupUnreferenced(ctx: Context, days: Int = 7) {
         runCatching {
             val cutoff = System.currentTimeMillis() - days * 24L * 3600L * 1000L
