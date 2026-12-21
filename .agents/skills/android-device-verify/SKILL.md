@@ -1,7 +1,7 @@
 ---
 name: android-device-verify
 description: >-
-  Runbook for installing, inspecting, screenshotting, and verifying Jarvis Pocket APKs
+  Runbook for installing, inspecting, screenshotting, and verifying 棱镜 Prism (Jarvis Pocket V2) APKs
   on a connected Android device via portable ADB under Windows PowerShell 5.1. Use this
   skill when deploying a build to a physical phone, capturing light/dark screenshots,
   dumping UI hierarchy, or checking logcat for crashes.
@@ -40,6 +40,7 @@ description: >-
   Copy-Item 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\v2_cap.png' '<Artifact Directory>\v2_cap.png' -Force
   ```
 - **Visual & privacy verification**: immediately inspect every captured PNG with `read_file` before referencing or embedding it. If the user switched to another app (e.g., WeChat), delete the PNG from both `tmp\` and `<Artifact Directory>` and wait for the user before retrying.
+- **Foreground guard before multi-tap batches**: before sending chained `input tap`/`swipe` commands, verify `com.jarvis.pocket.v2` is still the focused app (e.g. `& $adb shell dumpsys window | Select-String 'mCurrentFocus'`) so taps are never sent into another app if the user switched away.
 
 ## 3. UI Hierarchy Inspection (PowerShell XML Gotcha)
 - Dump and pull UI XML to `tmp\window_dump.xml`:
