@@ -1,10 +1,13 @@
 package com.jarvis.pocket.v2.domain.vision
 
 import com.jarvis.pocket.v2.domain.importer.V1ConfigImporter
-import com.jarvis.pocket.v2.domain.model.ModelPreset
+import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.VideoAudioMode
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -13,13 +16,10 @@ import org.junit.Test
 class VisionAndImporterTest {
 
     @Test
-    fun deepSeekReuseResolvesKeyToDeepSeekFlashModel() {
-        val deepSeekMain = ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "sk-test-ds-123", "deepseek-chat")
-        val cfg = VisionConfig(kind = VisionProviderKind.DEEPSEEK_REUSE)
-        val endpoint = VisionPresets.resolve(cfg, listOf(deepSeekMain), deepSeekMain)
-        assertNotNull(endpoint)
-        assertEquals("sk-test-ds-123", endpoint!!.apiKey)
-        assertEquals(VisionPresets.DEEPSEEK_VISION_MODEL, endpoint.model)
+    fun defaultVisionIsOcrOnlyAndFirstTemplate() {
+        assertEquals(VisionProviderKind.OCR_ONLY, VisionConfig().kind)
+        assertEquals(VisionProviderKind.OCR_ONLY, VisionPresets.templates().first().kind)
+        assertNull(VisionPresets.resolve(VisionConfig(VisionProviderKind.OCR_ONLY), emptyList(), null))
     }
 
     @Test
@@ -37,13 +37,7 @@ class VisionAndImporterTest {
     }
 
     @Test
-    fun ocrOnlyReturnsNullVisionEndpoint() {
-        val endpoint = VisionPresets.resolve(VisionConfig(VisionProviderKind.OCR_ONLY), emptyList(), null)
-        assertNull(endpoint)
-    }
-
-    @Test
-    fun importsV1ConfigJsonCleanly() {
+    fun legacyDeepSeekVisionImportMapsSafelyToOcrOnly() {
         val json = """
             {
               "schema": "dafeiyu-config/1",
@@ -66,9 +60,46 @@ class VisionAndImporterTest {
         val b = res.getOrThrow()
         assertEquals(1, b.presets.size)
         assertEquals("sk-abc", b.presets[0].apiKey)
-        assertEquals(VisionProviderKind.DEEPSEEK_REUSE, b.vision?.kind)
+        assertEquals(VisionProviderKind.OCR_ONLY, b.vision?.kind)
         assertEquals("z_c0=test", b.zhihuCookie)
         assertEquals("custom_1", b.activeSkillId)
         assertEquals(1, b.skills.size)
+    }
+
+    @Test
+    fun fullV2BackupJsonRoundTripsAllSections() {
+        val json = """
+            {
+              "schema": "dafeiyu-config/1",
+              "v2": true,
+              "presets": [
+                {"id":"deepseek","name":"DeepSeek","baseUrl":"https://api.deepseek.com/v1","apiKey":"sk-1","model":"deepseek-chat"}
+              ],
+              "presetCurrent": "deepseek",
+              "vision": {"kind":"ZHIPU_FREE","baseUrl":"https://open.bigmodel.cn/api/paas/v4","apiKey":"zp-1","model":"glm-4v-flash"},
+              "resolve": {"endpoint":"","zhihuCookie":"z1","xhsCookie":"x1","biliCookie":"b1"},
+              "automation": {"autopilotEnabled":true,"autoOrbOnLaunch":true,"autoReadOnLaunch":true,"autoSelectSkill":true,"autoSelectRubric":true,"autoFactCheck":true},
+              "search": {"kind":"TAVILY","baseUrl":"","apiKey":"tv-1","autoFactCheck":true},
+              "video": {"mode":"SILICONFLOW_ASR","baseUrl":"https://api.siliconflow.cn/v1","apiKey":"sf-1","model":"FunAudioLLM/SenseVoiceSmall"},
+              "readWhitelist": {"com.zhihu.android":true,"com.ss.android.ugc.aweme":false},
+              "noteSync": {"mode":"WEBHOOK","obsidianVault":"","obsidianFolder":"棱镜","flomoUrl":"","webhookUrl":"https://example.com/hook","webhookToken":"tok-1","autoHigh":true},
+              "scoringPlugin": {"enabled":false,"activeRubricId":"daily_balanced"},
+              "rubrics": [],
+              "orbStyle": "FISH_MASCOT"
+            }
+        """.trimIndent()
+
+        val b = V1ConfigImporter.parse(json).getOrThrow()
+        assertEquals(VisionProviderKind.ZHIPU_FREE, b.vision?.kind)
+        assertEquals("b1", b.biliCookie)
+        assertEquals(true, b.automation?.autopilotEnabled)
+        assertEquals(SearchProviderKind.TAVILY, b.searchConfig?.kind)
+        assertEquals(VideoAudioMode.SILICONFLOW_ASR, b.videoConfig?.mode)
+        assertEquals(true, b.readWhitelist?.get("com.zhihu.android"))
+        assertEquals(false, b.readWhitelist?.get("com.ss.android.ugc.aweme"))
+        assertFalse(b.scoringPluginEnabled ?: true)
+        assertEquals("daily_balanced", b.activeRubricId)
+        assertEquals(OrbAppearance.FISH_MASCOT, b.orbStyle)
+        assertEquals("tok-1", b.noteSync?.webhookToken)
     }
 }

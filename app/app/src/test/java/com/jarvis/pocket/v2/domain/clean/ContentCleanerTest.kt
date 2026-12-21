@@ -82,10 +82,29 @@ class ContentCleanerTest {
         assertFalse(ContentCleaner.isWithinHeaderTitleBounds(800, 900, 2400))
 
         val title = ContentCleaner.pickBestTitle(
-            headerLines = listOf("知乎", "关注", "为什么长期主义在当下变得更稀缺？"),
+            headerLines = listOf("知乎", "关注", "大家都在搜：手机降价", "为什么长期主义在当下变得更稀缺？"),
             bodyText = "某大V签名档\n正经分析开始，首先我们需要定义什么叫长期主义。",
             appHint = "知乎"
         )
         assertEquals("为什么长期主义在当下变得更稀缺？", title)
+    }
+
+    @Test
+    fun overlapBoundsKeepCrossScreenParagraphsAndBlockOffscreenViewPager() {
+        // 顶部已滑出屏幕但下半截仍在阅读区内的长段落必须保留
+        assertTrue(ContentCleaner.isWithinReadingBounds(-200, 900, 2400))
+        // 横向 ViewPager 屏外相邻回答必须剔除
+        assertFalse(ContentCleaner.isWithinHorizontalViewport(1080, 2160, 1080))
+        assertFalse(ContentCleaner.isWithinHorizontalViewport(-1080, 0, 1080))
+        assertTrue(ContentCleaner.isWithinHorizontalViewport(48, 1032, 1080))
+    }
+
+    @Test
+    fun detectsTruncatedAndMismatchedTitlesForAiBackfill() {
+        val body = "心理学研究表明长期睡眠不足会显著影响前额叶的执行功能与情绪调节能力，同时增加记忆提取失败的概率，这些结论在多项随机对照实验中均得到重复，而且在连续七天限制睡眠后，被试对风险收益的评估会出现系统性偏差，恢复睡眠后才会逐渐回落到基线水平。"
+        assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("为什么现代人总觉得…", body))
+        assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("大家都在搜二手车", body))
+        assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("完全无关的棒球赛事", body))
+        assertFalse(ContentCleaner.isLikelyWeakOrTruncatedTitle("睡眠不足如何影响情绪与记忆", body))
     }
 }

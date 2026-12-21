@@ -17,7 +17,10 @@ import org.json.JSONObject
 import java.net.URL
 
 class AppDatabase private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx.applicationContext, "jarvis_v2.db", null, 1) {
+    SQLiteOpenHelper(ctx.applicationContext, "jarvis_v2.db", null, 2) {
+
+    @Volatile
+    private var ftsReady: Boolean = false
 
     companion object {
         @Volatile
@@ -79,9 +82,92 @@ class AppDatabase private constructor(ctx: Context) :
         db.execSQL("CREATE INDEX idx_v2_item_canonical ON items(canonicalUrl, createdAt DESC)")
         db.execSQL("CREATE INDEX idx_v2_item_hash ON items(contentHash, createdAt DESC)")
         db.execSQL("CREATE INDEX idx_v2_ana_item_id ON analyses(itemId, id DESC)")
+        ensureFtsTable(db, rebuild = false)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            ensureFtsTable(db, rebuild = true)
+        }
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!ftsReady) {
+            ftsReady = runCatching {
+                db.rawQuery("SELECT 1 FROM items_fts LIMIT 1", null).use { }
+                true
+            }.getOrDefault(false)
+            if (!ftsReady) {
+                ensureFtsTable(db, rebuild = true)
+            }
+        }
+    }
+
+    private fun ensureFtsTable(db: SQLiteDatabase, rebuild: Boolean) {
+        val created = runCatching {
+            db.execSQL(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(" +
+                    "itemId UNINDEXED, title, cleanText, formattedText, appName, author, oneLine, " +
+                    "tokenize='trigram')"
+            )
+            true
+        }.getOrDefault(false)
+        ftsReady = created
+        if (created && rebuild) {
+            runCatching {
+                db.execSQL("DELETE FROM items_fts")
+                db.execSQL(
+                    "INSERT INTO items_fts(itemId, title, cleanText, formattedText, appName, author, oneLine) " +
+                        "SELECT i.id, i.title, i.cleanText, i.formattedText, i.appName, i.author, " +
+                        "COALESCE((SELECT json_extract(a.cardJson, '$.oneLine') FROM analyses a WHERE a.itemId = i.id ORDER BY a.id DESC LIMIT 1), '') " +
+                        "FROM items i"
+                )
+            }.onFailure {
+                // 部分精简 SQLite 可能未编译 json1，回退不带 json_extract 的基础回填
+                runCatching {
+                    db.execSQL("DELETE FROM items_fts")
+                    db.execSQL(
+                        "INSERT INTO items_fts(itemId, title, cleanText, formattedText, appName, author, oneLine) " +
+                            "SELECT i.id, i.title, i.cleanText, i.formattedText, i.appName, i.author, '' FROM items i"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun syncFtsRow(db: SQLiteDatabase, itemId: Long) {
+        if (!ftsReady) return
+        runCatching {
+            db.execSQL("DELETE FROM items_fts WHERE itemId = ?", arrayOf(itemId.toString()))
+            var oneLine = ""
+            db.rawQuery(
+                "SELECT cardJson FROM analyses WHERE itemId = ? ORDER BY id DESC LIMIT 1",
+                arrayOf(itemId.toString())
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    oneLine = runCatching { JSONObject(c.getString(0) ?: "{}").optString("oneLine") }.getOrDefault("")
+                }
+            }
+            db.rawQuery(
+                "SELECT title, cleanText, formattedText, appName, author FROM items WHERE id = ?",
+                arrayOf(itemId.toString())
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    val cv = ContentValues().apply {
+                        put("itemId", itemId)
+                        put("title", c.getString(0) ?: "")
+                        put("cleanText", c.getString(1) ?: "")
+                        put("formattedText", c.getString(2) ?: "")
+                        put("appName", c.getString(3) ?: "")
+                        put("author", c.getString(4) ?: "")
+                        put("oneLine", oneLine)
+                    }
+                    db.insert("items_fts", null, cv)
+                }
+            }
+        }
+    }
 
     fun insertItem(
         appName: String,
@@ -111,6 +197,7 @@ class AppDatabase private constructor(ctx: Context) :
             put("createdAt", System.currentTimeMillis())
         }
         val id = writableDatabase.insert("items", null, cv)
+        if (id > 0L) syncFtsRow(writableDatabase, id)
         bump()
         return id
     }
@@ -141,12 +228,14 @@ class AppDatabase private constructor(ctx: Context) :
             put("createdAt", System.currentTimeMillis())
         }
         writableDatabase.insert("analyses", null, cv)
+        syncFtsRow(writableDatabase, itemId)
         bump()
     }
 
     fun updateFormattedText(itemId: Long, formatted: String) {
         val cv = ContentValues().apply { put("formattedText", formatted) }
         writableDatabase.update("items", cv, "id = ?", arrayOf(itemId.toString()))
+        syncFtsRow(writableDatabase, itemId)
         bump()
     }
 
@@ -155,6 +244,7 @@ class AppDatabase private constructor(ctx: Context) :
         if (clean.isBlank()) return
         val cv = ContentValues().apply { put("title", clean.take(60)) }
         writableDatabase.update("items", cv, "id = ?", arrayOf(itemId.toString()))
+        syncFtsRow(writableDatabase, itemId)
         bump()
     }
 
@@ -166,9 +256,19 @@ class AppDatabase private constructor(ctx: Context) :
         bump()
     }
 
-    fun deleteItem(itemId: Long) {
+    fun deleteItem(itemId: Long): List<String> {
+        var mediaPaths: List<String> = emptyList()
         writableDatabase.beginTransaction()
         try {
+            writableDatabase.rawQuery(
+                "SELECT mediaPathsJson FROM items WHERE id = ?",
+                arrayOf(itemId.toString())
+            ).use { c ->
+                if (c.moveToFirst()) mediaPaths = parseStrArray(c.getString(0))
+            }
+            if (ftsReady) {
+                runCatching { writableDatabase.execSQL("DELETE FROM items_fts WHERE itemId = ?", arrayOf(itemId.toString())) }
+            }
             writableDatabase.delete("analyses", "itemId = ?", arrayOf(itemId.toString()))
             writableDatabase.delete("items", "id = ?", arrayOf(itemId.toString()))
             writableDatabase.setTransactionSuccessful()
@@ -176,6 +276,7 @@ class AppDatabase private constructor(ctx: Context) :
             writableDatabase.endTransaction()
         }
         bump()
+        return mediaPaths
     }
 
     fun recentDedupeCandidates(sinceMs: Long): List<DedupeCandidate> {
@@ -228,33 +329,125 @@ class AppDatabase private constructor(ctx: Context) :
             "ORDER BY i.createdAt DESC LIMIT ?"
         readableDatabase.rawQuery(sql, arrayOf(limit.toString())).use { c ->
             while (c.moveToNext()) {
-                val card = runCatching { JSONObject(c.getString(18)) }.getOrNull()
-                out.add(
-                    ArchiveItem(
-                        id = c.getLong(0),
-                        appName = c.getString(1) ?: "",
-                        title = c.getString(2) ?: "",
-                        url = c.getString(3) ?: "",
-                        canonicalUrl = c.getString(4) ?: "",
-                        cleanText = c.getString(5) ?: "",
-                        rawText = c.getString(6) ?: "",
-                        formattedText = c.getString(7) ?: "",
-                        contentHash = c.getString(8) ?: "",
-                        source = c.getString(9) ?: "",
-                        mediaPaths = parseStrArray(c.getString(10)),
-                        author = c.getString(11) ?: "",
-                        fav = c.getInt(12) != 0,
-                        createdAt = c.getLong(13),
-                        latestOneLine = card?.optString("oneLine").orEmpty(),
-                        latestTotal = c.getInt(14),
-                        latestGrade = c.getString(15) ?: "",
-                        latestTone = TierTone.fromKey(c.getString(16) ?: "neutral"),
-                        latestFlags = parseStrArray(c.getString(17))
-                    )
-                )
+                out.add(readArchiveRow(c))
             }
         }
         return out
+    }
+
+    fun search(query: String, appFilter: String = "", categoryFilter: String = "", limit: Int = 500): List<ArchiveItem> {
+        val kw = query.trim()
+        val app = appFilter.trim()
+        val cat = categoryFilter.trim()
+        if (kw.isEmpty() && app.isEmpty() && cat.isEmpty()) return feed(limit)
+
+        val rawRows = if (kw.length >= 3 && ftsReady) {
+            runCatching { searchWithFts(kw, app, limit) }.getOrElse { searchWithLike(kw, app, limit) }
+        } else {
+            searchWithLike(kw, app, limit)
+        }
+        return if (cat.isEmpty()) rawRows else rawRows.filter { it.latestCategory == cat }
+    }
+
+    private fun searchWithFts(kw: String, app: String, limit: Int): List<ArchiveItem> {
+        val escaped = "\"" + kw.replace("\"", "\"\"") + "\""
+        val where = StringBuilder("WHERE f.items_fts MATCH ?")
+        val args = ArrayList<String>().apply { add(escaped) }
+        if (app.isNotBlank()) {
+            where.append(" AND i.appName = ?")
+            args.add(app)
+        }
+        args.add(limit.toString())
+        val sql = "SELECT i.id, i.appName, i.title, i.url, i.canonicalUrl, " +
+            "substr(i.cleanText, 1, 1200), '', i.formattedText, i.contentHash, i.source, " +
+            "i.mediaPathsJson, i.author, i.fav, i.createdAt, " +
+            "COALESCE(a.total, -1), COALESCE(a.grade, ''), COALESCE(a.tierTone, 'neutral'), " +
+            "COALESCE(a.flagsJson, '[]'), COALESCE(a.cardJson, '{}') " +
+            "FROM items_fts f JOIN items i ON i.id = f.itemId " +
+            "LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE itemId = i.id ORDER BY id DESC LIMIT 1) " +
+            "$where ORDER BY i.createdAt DESC LIMIT ?"
+        val out = ArrayList<ArchiveItem>()
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) out.add(readArchiveRow(c))
+        }
+        return out
+    }
+
+    private fun searchWithLike(kw: String, app: String, limit: Int): List<ArchiveItem> {
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (app.isNotBlank()) {
+            clauses.add("i.appName = ?")
+            args.add(app)
+        }
+        if (kw.isNotBlank()) {
+            val like = "%$kw%"
+            clauses.add("(i.title LIKE ? OR i.cleanText LIKE ? OR i.formattedText LIKE ? OR i.appName LIKE ? OR i.author LIKE ? OR COALESCE(a.cardJson, '') LIKE ?)")
+            repeat(6) { args.add(like) }
+        }
+        val where = if (clauses.isEmpty()) "" else "WHERE " + clauses.joinToString(" AND ")
+        args.add(limit.toString())
+        val sql = "SELECT i.id, i.appName, i.title, i.url, i.canonicalUrl, " +
+            "substr(i.cleanText, 1, 1200), '', i.formattedText, i.contentHash, i.source, " +
+            "i.mediaPathsJson, i.author, i.fav, i.createdAt, " +
+            "COALESCE(a.total, -1), COALESCE(a.grade, ''), COALESCE(a.tierTone, 'neutral'), " +
+            "COALESCE(a.flagsJson, '[]'), COALESCE(a.cardJson, '{}') " +
+            "FROM items i LEFT JOIN analyses a ON a.id = " +
+            "(SELECT id FROM analyses WHERE itemId = i.id ORDER BY id DESC LIMIT 1) " +
+            "$where ORDER BY i.createdAt DESC LIMIT ?"
+        val out = ArrayList<ArchiveItem>()
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) out.add(readArchiveRow(c))
+        }
+        return out
+    }
+
+    fun distinctFilterOptions(): Pair<List<String>, List<String>> {
+        val apps = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT appName FROM items WHERE appName != '' ORDER BY appName ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) apps.add(c.getString(0))
+        }
+        val cats = LinkedHashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT a.cardJson FROM analyses a " +
+                "WHERE a.id IN (SELECT MAX(id) FROM analyses GROUP BY itemId) LIMIT 1000",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cat = runCatching { JSONObject(c.getString(0) ?: "{}").optString("routedCategory").trim() }.getOrDefault("")
+                if (cat.isNotBlank()) cats.add(cat)
+            }
+        }
+        return apps to cats.toList()
+    }
+
+    private fun readArchiveRow(c: android.database.Cursor): ArchiveItem {
+        val card = runCatching { JSONObject(c.getString(18)) }.getOrNull()
+        return ArchiveItem(
+            id = c.getLong(0),
+            appName = c.getString(1) ?: "",
+            title = c.getString(2) ?: "",
+            url = c.getString(3) ?: "",
+            canonicalUrl = c.getString(4) ?: "",
+            cleanText = c.getString(5) ?: "",
+            rawText = c.getString(6) ?: "",
+            formattedText = c.getString(7) ?: "",
+            contentHash = c.getString(8) ?: "",
+            source = c.getString(9) ?: "",
+            mediaPaths = parseStrArray(c.getString(10)),
+            author = c.getString(11) ?: "",
+            fav = c.getInt(12) != 0,
+            createdAt = c.getLong(13),
+            latestOneLine = card?.optString("oneLine").orEmpty(),
+            latestTotal = c.getInt(14),
+            latestGrade = c.getString(15) ?: "",
+            latestTone = TierTone.fromKey(c.getString(16) ?: "neutral"),
+            latestFlags = parseStrArray(c.getString(17)),
+            latestCategory = card?.optString("routedCategory").orEmpty()
+        )
     }
 
     fun findItem(itemId: Long): ArchiveItem? {

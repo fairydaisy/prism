@@ -1,12 +1,20 @@
 package com.jarvis.pocket.v2.domain.importer
 
+import com.jarvis.pocket.v2.domain.model.AutomationConfig
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
+import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.Skill
+import com.jarvis.pocket.v2.domain.model.VideoAudioMode
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.scoring.RubricJson
+import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.skill.SkillText
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import org.json.JSONObject
 
 data class ImportedV1Bundle(
@@ -19,12 +27,21 @@ data class ImportedV1Bundle(
     val autoRead: Boolean?,
     val noteSync: NoteSyncConfig?,
     val skills: List<Skill>,
-    val activeSkillId: String
+    val activeSkillId: String,
+    val biliCookie: String = "",
+    val automation: AutomationConfig? = null,
+    val searchConfig: SearchConfig? = null,
+    val videoConfig: VideoParseConfig? = null,
+    val readWhitelist: Map<String, Boolean>? = null,
+    val scoringPluginEnabled: Boolean? = null,
+    val activeRubricId: String = "",
+    val rubrics: List<ScoringRubric> = emptyList(),
+    val orbStyle: OrbAppearance? = null
 )
 
 /**
- * 兼容解析旧版 V1 导出的 `dafeiyu-config.json`（schema = "dafeiyu-config/1"），
- * 方便用户在新版 V2 并存安装后一键迁移原有 API Key、Cookie、笔记联动与自定义技能。
+ * 兼容解析旧版 V1 (`dafeiyu-config/1`) 与新版 V2 全量备份 JSON，
+ * 支持无缝迁移 API Key、Cookie、自动化、联网核查、视频解析、白名单、技能、评分方案与笔记联动。
  */
 object V1ConfigImporter {
 
@@ -32,7 +49,7 @@ object V1ConfigImporter {
         return try {
             val root = JSONObject(rawJson)
             val schema = root.optString("schema")
-            if (!schema.startsWith("dafeiyu")) {
+            if (!schema.startsWith("dafeiyu") && !schema.startsWith("prism")) {
                 return Result.failure(IllegalArgumentException("不支持的配置文件类型：$schema"))
             }
             val presets = ArrayList<ModelPreset>()
@@ -55,32 +72,36 @@ object V1ConfigImporter {
             }
 
             val vision = root.optJSONObject("vision")?.let { v ->
+                val explicitKind = v.optString("kind").trim()
                 val reuse = v.optBoolean("reuseMain", false)
                 val base = v.optString("baseUrl").trim()
                 val key = v.optString("apiKey").trim()
                 val model = v.optString("model").trim()
                 val kind = when {
-                    reuse || model.contains("deepseek", true) -> VisionProviderKind.DEEPSEEK_REUSE
+                    explicitKind.isNotBlank() ->
+                        runCatching { VisionProviderKind.valueOf(explicitKind) }.getOrDefault(VisionProviderKind.OCR_ONLY)
+                    reuse || model.contains("deepseek", true) -> VisionProviderKind.OCR_ONLY
                     base.contains("bigmodel.cn", true) || model.contains("glm", true) -> VisionProviderKind.ZHIPU_FREE
                     base.contains("siliconflow", true) -> VisionProviderKind.SILICONFLOW
                     base.isNotBlank() && key.isNotBlank() -> VisionProviderKind.CUSTOM
                     else -> VisionProviderKind.OCR_ONLY
                 }
-                VisionConfig(kind = kind, baseUrl = base, apiKey = key, model = model)
+                if (kind == VisionProviderKind.OCR_ONLY) VisionConfig(kind = VisionProviderKind.OCR_ONLY)
+                else VisionConfig(kind = kind, baseUrl = base, apiKey = key, model = model)
             }
 
             val resolve = root.optJSONObject("resolve")
             val note = root.optJSONObject("noteSync")?.let { n ->
-                val mode = when (n.optString("mode").lowercase()) {
-                    "obsidian" -> NoteSyncMode.OBSIDIAN
-                    "flomo" -> NoteSyncMode.FLOMO
-                    "webhook" -> NoteSyncMode.WEBHOOK
+                val mode = when (n.optString("mode").uppercase()) {
+                    "OBSIDIAN" -> NoteSyncMode.OBSIDIAN
+                    "FLOMO" -> NoteSyncMode.FLOMO
+                    "WEBHOOK" -> NoteSyncMode.WEBHOOK
                     else -> NoteSyncMode.NONE
                 }
                 NoteSyncConfig(
                     mode = mode,
                     obsidianVault = n.optString("obsidianVault"),
-                    obsidianFolder = n.optString("obsidianFolder", "大肥鱼"),
+                    obsidianFolder = n.optString("obsidianFolder", "棱镜"),
                     flomoUrl = n.optString("flomoUrl"),
                     webhookUrl = n.optString("webhookUrl"),
                     webhookToken = n.optString("webhookToken"),
@@ -105,6 +126,68 @@ object V1ConfigImporter {
                 skills.firstOrNull { it.enabled }?.id.orEmpty()
             }
 
+            val automation = root.optJSONObject("automation")?.let { a ->
+                AutomationConfig(
+                    autopilotEnabled = a.optBoolean("autopilotEnabled", false),
+                    autoOrbOnLaunch = a.optBoolean("autoOrbOnLaunch", true),
+                    autoReadOnLaunch = a.optBoolean("autoReadOnLaunch", false),
+                    autoSelectSkill = a.optBoolean("autoSelectSkill", false),
+                    autoSelectRubric = a.optBoolean("autoSelectRubric", false),
+                    autoFactCheck = a.optBoolean("autoFactCheck", false)
+                )
+            }
+
+            val searchConfig = root.optJSONObject("search")?.let { s ->
+                val kind = runCatching { SearchProviderKind.valueOf(s.optString("kind")) }
+                    .getOrDefault(SearchProviderKind.NONE)
+                SearchConfig(
+                    kind = kind,
+                    baseUrl = s.optString("baseUrl").trim(),
+                    apiKey = s.optString("apiKey").trim(),
+                    autoFactCheck = s.optBoolean("autoFactCheck", true)
+                )
+            }
+
+            val videoConfig = root.optJSONObject("video")?.let { vc ->
+                val mode = runCatching { VideoAudioMode.valueOf(vc.optString("mode")) }
+                    .getOrDefault(VideoAudioMode.SUBTITLE_DEEPSEEK)
+                VideoParseConfig(
+                    mode = mode,
+                    baseUrl = vc.optString("baseUrl").trim(),
+                    apiKey = vc.optString("apiKey").trim(),
+                    model = vc.optString("model").trim()
+                )
+            }
+
+            val whitelist = root.optJSONObject("readWhitelist")?.let { w ->
+                val map = LinkedHashMap<String, Boolean>()
+                val it = w.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    map[k] = w.optBoolean(k, false)
+                }
+                map
+            }
+
+            val scoringObj = root.optJSONObject("scoringPlugin")
+            val scoringEnabled = if (scoringObj != null && scoringObj.has("enabled")) {
+                scoringObj.optBoolean("enabled", true)
+            } else null
+            val activeRubricId = scoringObj?.optString("activeRubricId").orEmpty().trim()
+
+            val rubrics = ArrayList<ScoringRubric>()
+            val rArr = root.optJSONArray("rubrics")
+            if (rArr != null) {
+                for (i in 0 until rArr.length()) {
+                    val o = rArr.optJSONObject(i) ?: continue
+                    RubricJson.fromJson(o)?.let { rubrics.add(it) }
+                }
+            }
+
+            val orbStyle = root.optString("orbStyle").takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { OrbAppearance.valueOf(raw) }.getOrNull()
+            }
+
             Result.success(
                 ImportedV1Bundle(
                     presets = presets,
@@ -116,7 +199,16 @@ object V1ConfigImporter {
                     autoRead = if (root.has("autoRead")) root.optBoolean("autoRead", false) else null,
                     noteSync = note,
                     skills = skills,
-                    activeSkillId = activeSkillId
+                    activeSkillId = activeSkillId,
+                    biliCookie = resolve?.optString("biliCookie").orEmpty(),
+                    automation = automation,
+                    searchConfig = searchConfig,
+                    videoConfig = videoConfig,
+                    readWhitelist = whitelist,
+                    scoringPluginEnabled = scoringEnabled,
+                    activeRubricId = activeRubricId,
+                    rubrics = rubrics,
+                    orbStyle = orbStyle
                 )
             )
         } catch (e: Exception) {

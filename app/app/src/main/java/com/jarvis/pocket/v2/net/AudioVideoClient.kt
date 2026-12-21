@@ -2,6 +2,7 @@ package com.jarvis.pocket.v2.net
 
 import android.util.Base64
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
+import com.jarvis.pocket.v2.domain.net.UrlGuard
 import com.jarvis.pocket.v2.util.Logx
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +30,7 @@ object AudioVideoClient {
         if (cfg.apiKey.isBlank() || youtubeUrl.isBlank()) return ""
         val model = cfg.model.trim().ifBlank { "gemini-2.5-flash" }
         val base = cfg.baseUrl.trim().ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
-        val endpoint = "$base/v1beta/models/$model:generateContent?key=${cfg.apiKey.trim()}"
+        val endpoint = "$base/v1beta/models/$model:generateContent"
         return try {
             val parts = JSONArray()
                 .put(
@@ -48,7 +49,13 @@ object AudioVideoClient {
                 .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 .put("generationConfig", JSONObject().put("temperature", 0.0).put("maxOutputTokens", 2400))
                 .toString()
-            val resp = postJson(endpoint, body, null, readTimeoutMs = 45000) ?: return ""
+            val resp = postJson(
+                endpoint,
+                body,
+                bearer = null,
+                readTimeoutMs = 45000,
+                extraHeaders = mapOf("x-goog-api-key" to cfg.apiKey.trim())
+            ) ?: return ""
             val candidates = JSONObject(resp).optJSONArray("candidates") ?: return ""
             val outParts = candidates.optJSONObject(0)
                 ?.optJSONObject("content")
@@ -175,7 +182,19 @@ object AudioVideoClient {
         }
     }
 
-    private fun postJson(endpoint: String, body: String, bearer: String?, readTimeoutMs: Int = 25000): String? {
+    private fun postJson(
+        endpoint: String,
+        body: String,
+        bearer: String?,
+        readTimeoutMs: Int = 25000,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String? {
+        if (!bearer.isNullOrBlank() || extraHeaders.isNotEmpty()) {
+            UrlGuard.validateCredentialUrl(endpoint)?.let { err ->
+                Logx.i("audio/video API blocked unsafe url: $err")
+                return null
+            }
+        }
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
@@ -184,6 +203,7 @@ object AudioVideoClient {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (!bearer.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $bearer")
+            extraHeaders.forEach { (k, v) -> if (v.isNotBlank()) conn.setRequestProperty(k, v) }
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) {
                 Logx.i("audio/video API HTTP ${conn.responseCode}")
@@ -196,6 +216,10 @@ object AudioVideoClient {
     }
 
     private fun postMultipartAudio(endpoint: String, apiKey: String, model: String, file: File): String {
+        UrlGuard.validateCredentialUrl(endpoint)?.let { err ->
+            Logx.i("ASR API blocked unsafe url: $err")
+            return ""
+        }
         val boundary = "----PrismBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val crlf = "\r\n"
         val conn = URL(endpoint).openConnection() as HttpURLConnection

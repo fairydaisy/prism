@@ -26,7 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -127,7 +127,7 @@ fun CardDetailScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = c.canvas),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = c.textPrimary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = c.textPrimary)
                     }
                 },
                 title = {
@@ -379,6 +379,25 @@ fun CardDetailScreen(
                         Icon(Icons.Rounded.OpenInBrowser, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("在浏览器打开原文")
+                    }
+                }
+                if (activeRec != null) {
+                    val meta = activeRec.card.optJSONObject("meta")
+                    val modelLabel = meta?.optString("model").orEmpty().ifBlank { activeRec.model }
+                    val elapsedMs = meta?.optLong("elapsedMs", 0L) ?: 0L
+                    val totalTokens = meta?.optInt("totalTokens", 0) ?: 0
+                    val parts = buildList {
+                        if (modelLabel.isNotBlank()) add(modelLabel)
+                        if (elapsedMs > 0L) add(String.format(java.util.Locale.US, "%.1fs", elapsedMs / 1000.0))
+                        if (totalTokens > 0) add(String.format(java.util.Locale.US, "%,d tokens", totalTokens))
+                    }
+                    if (parts.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = parts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.textMuted
+                        )
                     }
                 }
             } else {

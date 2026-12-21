@@ -38,6 +38,7 @@ import com.jarvis.pocket.v2.domain.scoring.TierTone
 import com.jarvis.pocket.v2.ui.MainActivity
 import com.jarvis.pocket.v2.ui.share.ClipActivity
 import com.jarvis.pocket.v2.util.Logx
+import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.Notifier
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -213,11 +214,13 @@ class FloatingOrbService : Service() {
         }
         container.addView(sp, wrapLp(top = dp(4)))
 
+        @Suppress("DEPRECATION")
+        val overlayType = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else WindowManager.LayoutParams.TYPE_PHONE,
+            overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -358,6 +361,7 @@ class FloatingOrbService : Service() {
             }.getOrDefault(ReadAccessibilityService.CapturedPage("", "", emptyList()))
             bursting = false
             if (captured.text.length < 35 && captured.shots.isEmpty()) {
+                MediaFiles.deletePaths(this, captured.shots)
                 handler.post {
                     busy = false
                     setBusyRing(false)
@@ -373,6 +377,9 @@ class FloatingOrbService : Service() {
                     mediaPaths = captured.shots, preferVision = captured.shots.isNotEmpty()
                 )
             }.getOrNull()
+            if (res == null || res.reusedFromDedupe) {
+                MediaFiles.deletePaths(this, captured.shots)
+            }
             handler.post {
                 busy = false
                 setBusyRing(false)

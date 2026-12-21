@@ -16,6 +16,7 @@ import com.jarvis.pocket.v2.domain.capture.PrivacyRules
 import com.jarvis.pocket.v2.domain.clean.ContentCleaner
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.util.Logx
+import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.Notifier
 import com.jarvis.pocket.v2.util.OcrEngine
 import java.io.File
@@ -185,6 +186,7 @@ class ReadAccessibilityService : AccessibilityService() {
     }
 
     private var lastAutoAt = 0L
+    private val autoDwellPending = AtomicBoolean(false)
     private var lastAutoPkg = ""
     private var lastAutoSignature = ""
     private var lastAutoSigAt = 0L
@@ -216,36 +218,49 @@ class ReadAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
         if (now - lastAutoAt < 60_000L) return
-        lastAutoAt = now
+        if (!autoDwellPending.compareAndSet(false, true)) return
 
         bgExecutor.execute {
-            runCatching { Thread.sleep(AUTO_READ_DWELL_MS) }
-            if (lastPkg != pkg) return@execute
-            if (!SettingsStore.isAutoReadEnabled(this) || !SettingsStore.isPackageWhitelisted(this, pkg)) return@execute
-            if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
-            val captured = captureCurrentPage()
-            if (captured.text.length < 80 && captured.shots.isEmpty()) return@execute
-            val sig = (captured.title + "|" + captured.text.take(240)).replace(Regex("\\s+"), "")
-            val finishedAt = System.currentTimeMillis()
-            if (sig.length >= 20 &&
-                lastAutoPkg == pkg &&
-                finishedAt - lastAutoSigAt < AUTO_READ_SAME_PAGE_WINDOW_MS &&
-                lastAutoSignature.isNotBlank() &&
-                PrivacyRules.isNearlySame(lastAutoSignature, sig)
-            ) {
-                Logx.i("Auto-read skipped duplicate page on $pkg")
-                return@execute
+            try {
+                runCatching { Thread.sleep(AUTO_READ_DWELL_MS) }
+                if (lastPkg != pkg) return@execute
+                if (!SettingsStore.isAutoReadEnabled(this) || !SettingsStore.isPackageWhitelisted(this, pkg)) return@execute
+                if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
+                val captured = captureCurrentPage()
+                if (captured.text.length < 80 && captured.shots.isEmpty()) {
+                    MediaFiles.deletePaths(this, captured.shots)
+                    return@execute
+                }
+                val sig = (captured.title + "|" + captured.text.take(240)).replace(Regex("\\s+"), "")
+                val finishedAt = System.currentTimeMillis()
+                if (sig.length >= 20 &&
+                    lastAutoPkg == pkg &&
+                    finishedAt - lastAutoSigAt < AUTO_READ_SAME_PAGE_WINDOW_MS &&
+                    lastAutoSignature.isNotBlank() &&
+                    PrivacyRules.isNearlySame(lastAutoSignature, sig)
+                ) {
+                    Logx.i("Auto-read skipped duplicate page on $pkg")
+                    MediaFiles.deletePaths(this, captured.shots)
+                    return@execute
+                }
+                // 仅在确认要执行有效分析时才刷新冷却时间，避免误切应用锁死 60 秒
+                lastAutoAt = finishedAt
+                lastAutoPkg = pkg
+                lastAutoSignature = sig
+                lastAutoSigAt = finishedAt
+                val app = nameOf(pkg)
+                val res = PipelineHost.analyze(
+                    this, app, captured.title, "", captured.text, "a11y",
+                    mediaPaths = captured.shots, preferVision = captured.shots.isNotEmpty()
+                )
+                if (res.reusedFromDedupe) {
+                    MediaFiles.deletePaths(this, captured.shots)
+                }
+                FloatingOrbService.notifyResult(this, res)
+                Notifier.showResult(this, res, app)
+            } finally {
+                autoDwellPending.set(false)
             }
-            lastAutoPkg = pkg
-            lastAutoSignature = sig
-            lastAutoSigAt = finishedAt
-            val app = nameOf(pkg)
-            val res = PipelineHost.analyze(
-                this, app, captured.title, "", captured.text, "a11y",
-                mediaPaths = captured.shots, preferVision = captured.shots.isNotEmpty()
-            )
-            FloatingOrbService.notifyResult(this, res)
-            Notifier.showResult(this, res, app)
         }
     }
 
@@ -267,8 +282,10 @@ class ReadAccessibilityService : AccessibilityService() {
     private fun readScreenTree(): Pair<List<String>, String> {
         val headerNodes = ArrayList<NodeText>()
         val bodyNodes = ArrayList<NodeText>()
-        val budget = 4000
-        val screenHeight = resources.displayMetrics.heightPixels
+        val budget = 8000
+        val dm = resources.displayMetrics
+        val screenHeight = dm.heightPixels
+        val screenWidth = dm.widthPixels
 
         runCatching {
             val apps = windows?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -277,12 +294,13 @@ class ReadAccessibilityService : AccessibilityService() {
             for (w in apps) {
                 val root = runCatching { w.root }.getOrNull() ?: continue
                 if (!isWatch(pkgOf(root))) continue
-                walk(root, headerNodes, bodyNodes, budget, screenHeight)
+                walk(root, headerNodes, bodyNodes, budget, screenHeight, screenWidth)
+                if (bodyNodes.isNotEmpty() || headerNodes.isNotEmpty()) break
             }
         }
         if (bodyNodes.isEmpty() && headerNodes.isEmpty()) {
             val root = rootInActiveWindow
-            if (root != null && isWatch(pkgOf(root))) walk(root, headerNodes, bodyNodes, budget, screenHeight)
+            if (root != null && isWatch(pkgOf(root))) walk(root, headerNodes, bodyNodes, budget, screenHeight, screenWidth)
         }
         val headers = headerNodes
             .sortedWith(compareBy<NodeText> { it.top / 24 }.thenBy { it.left })
@@ -302,7 +320,8 @@ class ReadAccessibilityService : AccessibilityService() {
         headers: MutableList<NodeText>,
         body: MutableList<NodeText>,
         budget: Int,
-        screenH: Int
+        screenH: Int,
+        screenW: Int
     ) {
         if (node == null) return
         var count = 0
@@ -312,37 +331,44 @@ class ReadAccessibilityService : AccessibilityService() {
         while (stack.isNotEmpty() && count < budget) {
             val n = stack.removeLast()
             count++
-            val skip = sensitiveNode(n)
-            if (!skip) {
+            if (!runCatching { n.isVisibleToUser }.getOrDefault(true)) continue
+            val isHardSkip = hardSensitiveNode(n)
+            if (!isHardSkip) {
                 n.getBoundsInScreen(rect)
-                val inHeader = ContentCleaner.isWithinHeaderTitleBounds(rect.top, rect.bottom, screenH)
-                val inBounds = ContentCleaner.isWithinReadingBounds(rect.top, rect.bottom, screenH)
-                if (inHeader || inBounds) {
-                    val t = n.text?.toString()?.trim().orEmpty()
-                    if (t.length >= 2 && !t.startsWith("http") && !PrivacyRules.isSensitiveText(t) && !ContentCleaner.isLikelyNoiseLine(t)) {
-                        val nt = NodeText(t, rect.top, rect.left)
-                        if (inHeader) headers.add(nt)
-                        if (inBounds) body.add(nt)
-                    }
-                    val d = n.contentDescription?.toString()?.trim().orEmpty()
-                    if (d.length >= 4 && d != t && !PrivacyRules.isSensitiveText(d) && !ContentCleaner.isLikelyNoiseLine(d)) {
-                        val nt = NodeText(d, rect.top, rect.left)
-                        if (inHeader) headers.add(nt)
-                        if (inBounds) body.add(nt)
+                val inHoriz = ContentCleaner.isWithinHorizontalViewport(rect.left, rect.right, screenW)
+                if (inHoriz) {
+                    val inHeader = ContentCleaner.isWithinHeaderTitleBounds(rect.top, rect.bottom, screenH)
+                    val inBounds = ContentCleaner.isWithinReadingBounds(rect.top, rect.bottom, screenH)
+                    val isButton = runCatching { n.className?.toString()?.contains("Button") == true }.getOrDefault(false)
+                    if (inHeader || (inBounds && !isButton)) {
+                        val t = n.text?.toString()?.trim().orEmpty()
+                        val minLen = if (isButton) 6 else 2
+                        if (t.length >= minLen && !t.startsWith("http") && !PrivacyRules.isSensitiveText(t) && !ContentCleaner.isLikelyNoiseLine(t)) {
+                            val nt = NodeText(t, rect.top, rect.left)
+                            if (inHeader) headers.add(nt)
+                            if (inBounds && !isButton) body.add(nt)
+                        }
+                        val d = n.contentDescription?.toString()?.trim().orEmpty()
+                        val minDescLen = if (isButton) 6 else 4
+                        if (d.length >= minDescLen && d != t && !PrivacyRules.isSensitiveText(d) && !ContentCleaner.isLikelyNoiseLine(d)) {
+                            val nt = NodeText(d, rect.top, rect.left)
+                            if (inHeader) headers.add(nt)
+                            if (inBounds && !isButton) body.add(nt)
+                        }
                     }
                 }
             }
-            for (i in 0 until n.childCount) {
-                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addFirst(it) }
+            for (i in n.childCount - 1 downTo 0) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addLast(it) }
             }
         }
     }
 
-    private fun sensitiveNode(n: AccessibilityNodeInfo): Boolean {
+    private fun hardSensitiveNode(n: AccessibilityNodeInfo): Boolean {
         return try {
             if (n.isPassword) return true
             val cls = n.className?.toString().orEmpty()
-            if (cls.contains("EditText") || cls.contains("AutoCompleteTextView") || cls.contains("Button")) return true
+            if (cls.contains("EditText") || cls.contains("AutoCompleteTextView")) return true
             PrivacyRules.isSensitiveViewId(n.viewIdResourceName.orEmpty())
         } catch (_: Exception) {
             false

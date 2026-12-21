@@ -50,13 +50,24 @@ object ContentCleaner {
         "网络异常", "页面不存在", "内容已被删除", "开启无障碍"
     )
 
-    /** 屏幕抓取坐标过滤器：跳过顶部 8.5% 状态栏/标题栏与底部 9% 操作条/导航栏。 */
+    /** 屏幕抓取坐标过滤器：使用与阅读区的纵坐标交集，避免跨屏长段落被误杀。 */
     fun isWithinReadingBounds(rectTop: Int, rectBottom: Int, screenHeight: Int): Boolean {
         if (screenHeight <= 0) return true
         val topCut = (screenHeight * 0.085f).toInt()
         val bottomCut = (screenHeight * 0.91f).toInt()
-        val centerY = (rectTop + rectBottom) / 2
-        return centerY in topCut..bottomCut
+        if (rectBottom <= rectTop) return rectTop in topCut..bottomCut
+        val overlap = minOf(rectBottom, bottomCut) - maxOf(rectTop, topCut)
+        return overlap > 0
+    }
+
+    /** 横向视口过滤器：剔除 ViewPager2 预加载在屏外的相邻回答/帖子节点，防止标题与正文串页。 */
+    fun isWithinHorizontalViewport(rectLeft: Int, rectRight: Int, screenWidth: Int): Boolean {
+        if (screenWidth <= 0) return true
+        if (rectRight <= rectLeft) return false
+        val vis = minOf(rectRight, screenWidth) - maxOf(rectLeft, 0)
+        if (vis <= 0) return false
+        val needed = minOf(rectRight - rectLeft, screenWidth) / 3
+        return vis >= maxOf(1, needed)
     }
 
     /** 标题栏抓屏区间：保留顶部 3.5%~15% 的折叠标题（如知乎问题标题）。 */
@@ -64,13 +75,19 @@ object ContentCleaner {
         if (screenHeight <= 0) return false
         val topCut = (screenHeight * 0.035f).toInt()
         val bottomCut = (screenHeight * 0.15f).toInt()
-        val centerY = (rectTop + rectBottom) / 2
-        return centerY in topCut..bottomCut
+        if (rectBottom <= rectTop) return rectTop in topCut..bottomCut
+        val overlap = minOf(rectBottom, bottomCut) - maxOf(rectTop, topCut)
+        return overlap > 0
     }
 
     private val titleChromeWords = setOf(
         "知乎", "小红书", "哔哩哔哩", "bilibili", "抖音", "微博", "微信", "公众号",
         "写回答", "关注", "已关注", "搜索", "分享", "收藏", "返回", "更多", "评论", "推荐", "热榜"
+    )
+
+    private val titleNoiseSubstrings = listOf(
+        "大家都在搜", "搜你想看", "知乎热榜", "知乎盐选", "回答了问题", "赞同了", "关注了",
+        "粉丝", "位答主", "IP属地", "IP 属地", "认证", "专栏", "相关推荐", "广告"
     )
 
     fun pickBestTitle(headerLines: List<String>, bodyText: String, appHint: String = ""): String {
@@ -80,22 +97,52 @@ object ContentCleaner {
             .trimStart('#', '【', ' ')
             .trimEnd('】', ' ')
 
+        fun isTruncated(s: String): Boolean = s.endsWith("...") || s.endsWith("…")
+
         fun usable(s: String, maxLen: Int): Boolean {
             if (s.length !in 6..maxLen) return false
             if (s in titleChromeWords || s.equals(appHint, ignoreCase = true)) return false
             if (isLikelyNoiseLine(s)) return false
+            if (titleNoiseSubstrings.any { s.contains(it, ignoreCase = true) }) return false
             if (s.startsWith("作者") || s.startsWith("编辑于") || s.startsWith("发布于")) return false
             if (Regex("^\\d{1,2}:\\d{2}$").matches(s)) return false
             return true
         }
 
         val cleanedHeaders = headerLines.map(::cleanCandidate)
+        cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && !isTruncated(it) && usable(it, 70) }?.let { return it }
+        cleanedHeaders.firstOrNull { !isTruncated(it) && usable(it, 60) }?.let { return it }
         cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
         cleanedHeaders.firstOrNull { usable(it, 60) }?.let { return it }
 
         val topBodyLines = bodyText.lineSequence().map(::cleanCandidate).take(8).toList()
-        topBodyLines.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
+        topBodyLines.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && !isTruncated(it) && usable(it, 70) }?.let { return it }
+        topBodyLines.firstOrNull { !isTruncated(it) && usable(it, 48) }?.let { return it }
         return topBodyLines.firstOrNull { usable(it, 48) }.orEmpty()
+    }
+
+    /** 判断无障碍抓到的标题是否偏弱、被截断或疑似与正文串台，若是则允许 AI 回填纠正。 */
+    fun isLikelyWeakOrTruncatedTitle(title: String, bodyText: String): Boolean {
+        val t = title.trim()
+        if (t.isBlank() || t.length < 6 || t == "图片内容") return true
+        if (t.endsWith("...") || t.endsWith("…")) return true
+        if (t.startsWith("作者") || t.startsWith("来源") || t.startsWith("回复")) return true
+        if (listOf("粉丝", "赞同", "关注", "大家都在搜", "搜你想看").any { t.contains(it) }) return true
+        if (bodyText.length >= 80 && !t.endsWith('？') && !t.endsWith('?')) {
+            val head = bodyText.take(800).replace(Regex("[\\s\\p{P}]"), "")
+            val tNorm = t.replace(Regex("[\\s\\p{P}]"), "")
+            if (tNorm.length >= 4 && head.length >= 20) {
+                var overlap = false
+                for (i in 0 until tNorm.length - 1) {
+                    if (head.contains(tNorm.substring(i, i + 2))) {
+                        overlap = true
+                        break
+                    }
+                }
+                if (!overlap) return true
+            }
+        }
+        return false
     }
 
     fun isLikelyNoiseLine(line: String): Boolean {

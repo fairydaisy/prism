@@ -31,6 +31,8 @@ import com.jarvis.pocket.v2.domain.scoring.ScoringPluginState
 import com.jarvis.pocket.v2.domain.scoring.ScoringRubric
 import com.jarvis.pocket.v2.domain.skill.SkillText
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
+import com.jarvis.pocket.v2.net.ConnectivityTester
+import com.jarvis.pocket.v2.net.ProbeResult
 import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.NoteSyncClient
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +76,9 @@ data class AppUiState(
     val parseEndpoint: String = "",
     val radarByApp: List<RadarRow> = emptyList(),
     val radarByAuthor: List<RadarRow> = emptyList(),
+    val filterApps: List<String> = emptyList(),
+    val filterCategories: List<String> = emptyList(),
+    val searchResults: List<ArchiveItem>? = null,
     val busyIngest: Boolean = false,
     val duplicatePrompt: PendingDuplicatePrompt? = null,
     val toastMessage: String? = null
@@ -129,6 +134,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val since30d = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
             val radarApp = db.radar(since30d, byAuthor = false)
             val radarAuthor = db.radar(since30d, byAuthor = true)
+            val (filterApps, filterCats) = db.distinctFilterOptions()
 
             _ui.value = _ui.value.copy(
                 items = items,
@@ -155,7 +161,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 biliCookie = SettingsStore.biliCookie(ctx),
                 parseEndpoint = SettingsStore.parseEndpoint(ctx),
                 radarByApp = radarApp,
-                radarByAuthor = radarAuthor
+                radarByAuthor = radarAuthor,
+                filterApps = filterApps,
+                filterCategories = filterCats
             )
         }
     }
@@ -304,7 +312,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteItem(itemId: Long) {
-        viewModelScope.launch(Dispatchers.IO) { db.deleteItem(itemId) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaPaths = db.deleteItem(itemId)
+            MediaFiles.deletePaths(ctx, mediaPaths)
+        }
+    }
+
+    fun updateInboxSearch(query: String, appFilter: String, categoryFilter: String) {
+        if (query.isBlank() && appFilter.isBlank() && categoryFilter.isBlank()) {
+            _ui.value = _ui.value.copy(searchResults = null)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = db.search(query, appFilter, categoryFilter, limit = 500)
+            _ui.value = _ui.value.copy(searchResults = found)
+        }
+    }
+
+    fun clearInboxSearch() {
+        _ui.value = _ui.value.copy(searchResults = null)
+    }
+
+    fun probeMainModel(preset: ModelPreset, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testMainModel(preset)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun probeVision(cfg: VisionConfig, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testVision(cfg)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun probeSearch(cfg: SearchConfig, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testSearch(cfg)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun probeVideo(cfg: VideoParseConfig, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testVideo(cfg)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun probeNoteSync(cfg: NoteSyncConfig, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testNoteSync(ctx, cfg)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
     }
 
     fun pushToNotes(itemId: Long, skillId: String?) {
@@ -413,11 +474,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoReadOnLaunch(enabled: Boolean) {
         SettingsStore.saveAutomation(ctx, SettingsStore.automation(ctx).copy(autoReadOnLaunch = enabled))
-        if (enabled) {
-            SettingsStore.setAutoReadEnabled(ctx, true)
-            if (!ReadAccessibilityService.isEnabled(ctx)) {
-                ReadAccessibilityService.autoToggle(ctx, true)
-            }
+        if (enabled && !ReadAccessibilityService.isEnabled(ctx)) {
+            ReadAccessibilityService.autoToggle(ctx, true)
         }
         refreshRuntimeStatus()
     }
