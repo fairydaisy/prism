@@ -28,6 +28,7 @@ description: >-
   ```powershell
   & $adb shell pm grant com.jarvis.pocket.v2 android.permission.WRITE_SECURE_SETTINGS
   ```
+- Do **not** launch non-exported services (such as `FloatingOrbService`) via `adb shell am startservice` (fails with `Requires permission not exported`). Launch `MainActivity` or toggle the orb inside the app UI instead.
 
 ## 2. Reliable Screenshot Capture (PS 5.1 Safe)
 - **Never** pipe `adb exec-out screencap` in PowerShell 5.1 (corrupts PNG bytes).
@@ -43,6 +44,7 @@ description: >-
 - **Foreground guard before multi-tap batches**: before sending chained `input tap`/`swipe` commands, verify `com.jarvis.pocket.v2` is still the focused app (e.g. `& $adb shell dumpsys window | Select-String 'mCurrentFocus'`) so taps are never sent into another app if the user switched away.
 
 ## 3. UI Hierarchy Inspection (PowerShell XML Gotcha)
+- Check `mCurrentFocus` before running `uiautomator dump` as well as `screencap`. If a dump or screenshot captures the lock screen or private notifications (e.g., WeChat message previews), delete `tmp\window_dump.xml` and the PNG immediately.
 - Dump and pull UI XML to `tmp\window_dump.xml`:
   ```powershell
   & $adb shell uiautomator dump /sdcard/window_dump.xml
@@ -64,3 +66,4 @@ description: >-
    & $adb logcat -d -s AndroidRuntime:E
    ```
    Verify zero `AndroidRuntime:E` entries for `com.jarvis.pocket.v2`.
+5. When diagnosing non-sensitive persisted preferences (e.g. `read_whitelist_json`), inspect only the single key via `& $adb shell "run-as com.jarvis.pocket.v2 grep <key> shared_prefs/jarvis_v2_prefs.xml"`; never dump the full prefs XML containing sealed API keys or cookies.
