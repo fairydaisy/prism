@@ -197,7 +197,11 @@ data class ReadAppRule(
     val name: String,
     val isImageApp: Boolean,
     val defaultEnabled: Boolean,
-    val note: String = ""
+    val note: String = "",
+    val singleShotImage: Boolean = false,
+    val isEcommerce: Boolean = false,
+    val isBrowser: Boolean = false,
+    val aliasPkgs: List<String> = emptyList()
 )
 
 object ReadWhitelistDefaults {
@@ -205,15 +209,60 @@ object ReadWhitelistDefaults {
         ReadAppRule("com.zhihu.android", "知乎", isImageApp = false, defaultEnabled = true),
         ReadAppRule("com.tencent.mm", "微信公众号", isImageApp = false, defaultEnabled = true, note = "仅文章页"),
         ReadAppRule("com.xingin.xhs", "小红书", isImageApp = true, defaultEnabled = true, note = "图文"),
-        ReadAppRule("com.sina.weibo", "微博", isImageApp = true, defaultEnabled = true, note = "图文"),
+        ReadAppRule("com.sina.weibo", "微博", isImageApp = true, defaultEnabled = true, note = "图文", aliasPkgs = listOf("com.tencent.weibo")),
         ReadAppRule("com.twitter.android", "X", isImageApp = false, defaultEnabled = true),
         ReadAppRule("com.google.android.youtube", "YouTube", isImageApp = false, defaultEnabled = true),
         ReadAppRule("tv.danmaku.bili", "B站", isImageApp = true, defaultEnabled = false, note = "视频防连拍"),
-        ReadAppRule("com.ss.android.ugc.aweme", "抖音", isImageApp = true, defaultEnabled = false, note = "视频防连拍")
+        ReadAppRule("com.ss.android.ugc.aweme", "抖音", isImageApp = true, defaultEnabled = false, note = "视频防连拍"),
+        ReadAppRule(
+            pkg = "com.android.chrome",
+            name = "浏览器",
+            isImageApp = false,
+            defaultEnabled = false,
+            note = "Chrome / Edge / 夸克 / vivo / Via 等",
+            isBrowser = true,
+            aliasPkgs = listOf(
+                "com.microsoft.emmx",
+                "org.mozilla.firefox",
+                "mark.via",
+                "mark.via.gp",
+                "com.quark.browser",
+                "com.UCMobile",
+                "com.brave.browser",
+                "com.sec.android.app.sbrowser",
+                "com.vivo.browser",
+                "com.huawei.browser",
+                "com.android.browser",
+                "com.heytap.browser",
+                "com.coloros.browser",
+                "com.opera.browser",
+                "com.tencent.mtt",
+                "com.kiwibrowser.browser",
+                "org.chromium.chrome",
+                "com.duckduckgo.mobile.android"
+            )
+        ),
+        ReadAppRule("com.taobao.taobao", "淘宝", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.jingdong.app.mall", "京东", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.xunmeng.pinduoduo", "拼多多", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.shizhuang.duapp", "得物", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.iherb", "iHerb", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule(
+            pkg = "com.amazon.mShop.android.shopping",
+            name = "亚马逊",
+            isImageApp = false,
+            defaultEnabled = false,
+            note = "单屏图文 · 屏蔽订单支付",
+            singleShotImage = true,
+            isEcommerce = true,
+            aliasPkgs = listOf("cn.amazon.mShop.android")
+        )
     )
 
-    fun normalizePkg(pkg: String): String =
-        if (pkg == "com.tencent.weibo") "com.sina.weibo" else pkg
+    fun normalizePkg(pkg: String): String {
+        val hit = RULES.firstOrNull { it.pkg == pkg || pkg in it.aliasPkgs }
+        return hit?.pkg ?: pkg
+    }
 
     fun ruleOf(pkg: String): ReadAppRule? {
         val norm = normalizePkg(pkg)
@@ -225,6 +274,12 @@ object ReadWhitelistDefaults {
     fun nameOf(pkg: String): String = ruleOf(pkg)?.name.orEmpty()
 
     fun isImageApp(pkg: String): Boolean = ruleOf(pkg)?.isImageApp ?: false
+
+    fun isSingleShotImageApp(pkg: String): Boolean = ruleOf(pkg)?.singleShotImage ?: false
+
+    fun isEcommerceApp(pkg: String): Boolean = ruleOf(pkg)?.isEcommerce ?: false
+
+    fun isBrowserApp(pkg: String): Boolean = ruleOf(pkg)?.isBrowser ?: false
 
     fun defaultEnabledMap(): Map<String, Boolean> =
         RULES.associate { it.pkg to it.defaultEnabled }

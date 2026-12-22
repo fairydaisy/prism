@@ -19,6 +19,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import com.jarvis.pocket.v2.data.SettingsStore
+import com.jarvis.pocket.v2.net.LinkFetcher
+import java.util.concurrent.Executors
 
 /**
  * 手机端应用内站点登录页：
@@ -37,12 +39,21 @@ class SiteLoginActivity : ComponentActivity() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val verifyExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "jarvis-v2-login-verify").apply { isDaemon = true }
+    }
     private var webView: WebView? = null
     private var finished = false
+    private var verifying = false
+    private var waitingFlush = false
     private lateinit var site: String
 
-    private val cookieUrl: String
-        get() = if (site == SITE_BILIBILI) "https://www.bilibili.com" else "https://www.zhihu.com"
+    private val cookieUrls: List<String>
+        get() = if (site == SITE_BILIBILI) {
+            listOf("https://www.bilibili.com", "https://api.bilibili.com")
+        } else {
+            listOf("https://www.zhihu.com", "https://m.zhihu.com", "https://zhuanlan.zhihu.com")
+        }
 
     private val loginUrl: String
         get() = if (site == SITE_BILIBILI) "https://passport.bilibili.com/login" else "https://www.zhihu.com/signin"
@@ -138,34 +149,90 @@ class SiteLoginActivity : ComponentActivity() {
         root.addView(wv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 
-        wv.loadUrl(loginUrl)
-        handler.postDelayed(pollTask, 1200L)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+        cm.removeAllCookies {
+            runCatching { cm.flush() }
+            if (!isFinishing && !isDestroyed) {
+                wv.loadUrl(loginUrl)
+                handler.postDelayed(pollTask, 1200L)
+            }
+        }
+    }
+
+    private fun harvestMergedCookie(): String {
+        val cm = CookieManager.getInstance()
+        val map = LinkedHashMap<String, String>()
+        for (u in cookieUrls) {
+            val raw = runCatching { cm.getCookie(u).orEmpty() }.getOrDefault("")
+            for (part in raw.split(';')) {
+                val p = part.trim()
+                val eq = p.indexOf('=')
+                if (eq <= 0) continue
+                val key = p.substring(0, eq).trim()
+                val value = p.substring(eq + 1).trim()
+                if (key.isEmpty() || value.isEmpty()) continue
+                map[key] = value
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun tryHarvestCookie(manual: Boolean): Boolean {
-        if (finished) return true
-        val cm = CookieManager.getInstance()
-        val raw = cm.getCookie(cookieUrl).orEmpty().trim()
+        if (finished || verifying) return true
+        val raw = harvestMergedCookie()
         val hasRequired = hasNonEmptyCookie(raw, requiredCookieKey)
         if (!hasRequired) {
-            return if (manual && raw.isNotBlank()) {
-                // 允许用户手动提取时给出明确缺失提示
-                false
-            } else {
-                false
+            return false
+        }
+        if (!manual && !waitingFlush) {
+            // 等待 800ms 让页面伴随 Cookie（如 d_c0 / KLBRSID）写入完成再统一收割
+            waitingFlush = true
+            handler.removeCallbacks(pollTask)
+            handler.postDelayed({ finalizeHarvest() }, 800L)
+            return true
+        }
+        finalizeHarvest()
+        return true
+    }
+
+    private fun finalizeHarvest() {
+        if (finished || verifying) return
+        val cm = CookieManager.getInstance()
+        runCatching { cm.flush() }
+        val merged = harvestMergedCookie()
+        if (!hasNonEmptyCookie(merged, requiredCookieKey)) {
+            waitingFlush = false
+            handler.postDelayed(pollTask, 1200L)
+            return
+        }
+        handler.removeCallbacks(pollTask)
+        if (site == SITE_BILIBILI) {
+            finished = true
+            SettingsStore.setBiliCookie(this, merged)
+            Toast.makeText(this, "登录成功，已保存 Cookie", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        verifying = true
+        SettingsStore.setZhihuCookie(this, merged)
+        Toast.makeText(this, "检测到知乎登录态，正在校验…", Toast.LENGTH_SHORT).show()
+        verifyExecutor.execute {
+            val (ok, msg) = LinkFetcher.verifyZhihuCookie(merged)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                verifying = false
+                finished = true
+                val tip = if (ok) {
+                    "知乎登录成功（$msg），已保存 Cookie"
+                } else {
+                    "已提取 Cookie，校验提示：$msg（若抓取失败可改用悬浮球自动读屏）"
+                }
+                Toast.makeText(this, tip, Toast.LENGTH_LONG).show()
+                finish()
             }
         }
-        finished = true
-        handler.removeCallbacks(pollTask)
-        runCatching { cm.flush() }
-        if (site == SITE_BILIBILI) {
-            SettingsStore.setBiliCookie(this, raw)
-        } else {
-            SettingsStore.setZhihuCookie(this, raw)
-        }
-        Toast.makeText(this, "登录成功，已保存 Cookie", Toast.LENGTH_SHORT).show()
-        finish()
-        return true
     }
 
     private fun hasNonEmptyCookie(cookieHeader: String, key: String): Boolean {
@@ -187,6 +254,7 @@ class SiteLoginActivity : ComponentActivity() {
             }
         }
         webView = null
+        verifyExecutor.shutdownNow()
         super.onDestroy()
     }
 }

@@ -235,26 +235,40 @@ object ZhihuAdapter : SiteAdapter {
         ogDesc: String,
         maxChars: Int
     ): ParsedPage {
-        // 拦截知乎未登录重定向首页与安全验证页（防止壳子内容进入正文和去重库）
-        if (finalUrl.contains("/account/unhuman") || html.contains("安全验证") && html.length < 15_000) {
-            return ParsedPage("", "", site, false, "知乎触发安全验证，请截图或复制正文后分析", finalUrl)
+        // 拦截知乎未登录重定向、登录墙与安全验证页（防止壳子内容进入正文和去重库）
+        if (finalUrl.contains("/account/unhuman", ignoreCase = true) || (html.contains("安全验证") && html.length < 15_000)) {
+            return ParsedPage("", "", site, false, "知乎触发安全验证，请使用悬浮球直接读屏或截图分析", finalUrl)
         }
-        val asked = Regex("/(question|p|answer|zvideo)/[\\w-]+").find(url)?.value
-        val got = Regex("/(question|p|answer|zvideo)/[\\w-]+").find(finalUrl)?.value
-        if (asked != null && asked != got) {
+        if (finalUrl.contains("/signin", ignoreCase = true) || finalUrl.contains("/login", ignoreCase = true)) {
+            return ParsedPage("", "", site, false, "知乎未登录或登录态已过期，请在设置中重新登录知乎，或使用悬浮球直接读屏", finalUrl)
+        }
+
+        val askedAnswer = Regex("/answer/(\\d+)").find(url)?.groupValues?.get(1).orEmpty()
+        val gotAnswer = Regex("/answer/(\\d+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+        val askedArticle = Regex("/p/(\\d+)").find(url)?.groupValues?.get(1).orEmpty()
+        val gotArticle = Regex("/p/(\\d+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+        val askedZvideo = Regex("/zvideo/(\\d+)").find(url)?.groupValues?.get(1).orEmpty()
+        val gotZvideo = Regex("/zvideo/(\\d+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+        val askedQuestion = Regex("/question/(\\d+)").find(url)?.groupValues?.get(1).orEmpty()
+        val gotQuestion = Regex("/question/(\\d+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+
+        val redirectedMismatch = when {
+            askedAnswer.isNotBlank() -> gotAnswer != askedAnswer
+            askedArticle.isNotBlank() -> gotArticle != askedArticle
+            askedZvideo.isNotBlank() -> gotZvideo != askedZvideo
+            askedQuestion.isNotBlank() -> gotQuestion != askedQuestion
+            else -> false
+        }
+        if (redirectedMismatch) {
             return ParsedPage(
                 "", "", site, false,
-                "知乎未登录被重定向，请截图/复制正文，或在设置中配置知乎 Cookie",
+                "知乎未登录被重定向，请在设置中重新登录知乎，或使用悬浮球直接读屏",
                 finalUrl
             )
         }
 
-        val answerId = Regex("/answer/(\\d+)").find(finalUrl)?.groupValues?.get(1)
-            ?: Regex("/answer/(\\d+)").find(url)?.groupValues?.get(1)
-            ?: ""
-        val articleId = Regex("/p/(\\d+)").find(finalUrl)?.groupValues?.get(1)
-            ?: Regex("/p/(\\d+)").find(url)?.groupValues?.get(1)
-            ?: ""
+        val answerId = gotAnswer.ifBlank { askedAnswer }
+        val articleId = gotArticle.ifBlank { askedArticle }
 
         // 优先走 SSR 页面内嵌 js-initialData，精确按 answerId/articleId 提取完整正文与原问题标题
         val emb = extractEmbedded(html, answerId, articleId)

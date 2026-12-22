@@ -213,42 +213,44 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         var parsedAuthor = ""
         var linkFail: String? = null
 
+        var resolvedUrl = effectiveUrl
         val nonUrlChars = workingRaw.replace(Regex("https?://\\S+"), "").replace(Regex("\\s+"), "").length
         if (attachItemId == null && effectiveUrl.isNotBlank() && nonUrlChars < 40) {
             val parsed = ports.resolveLink(effectiveUrl)
             if (parsed.author.isNotBlank()) parsedAuthor = parsed.author
             if (parsed.ok && parsed.text.isNotBlank()) {
                 workingRaw = parsed.text
+                if (parsed.finalUrl.isNotBlank()) resolvedUrl = parsed.finalUrl
                 if (finalTitle.isBlank()) finalTitle = parsed.title
             } else {
                 linkFail = parsed.reason.ifBlank { "未能获取链接正文" }
             }
         }
 
-        val detectedApp = appName.ifBlank { Sources.of(workingRaw, effectiveUrl) }
+        val detectedApp = appName.ifBlank { Sources.of(workingRaw, resolvedUrl) }
         val cleaned = ContentCleaner.clean(workingRaw, detectedApp)
         val cleanText = cleaned.cleanText
         val finalAuthor = parsedAuthor.ifBlank {
-            if (effectiveUrl.isNotBlank()) Sources.hostOf(effectiveUrl).removePrefix("www.") else ""
+            if (resolvedUrl.isNotBlank()) Sources.hostOf(resolvedUrl).removePrefix("www.") else ""
         }
-        val canonical = DedupeEngine.canonicalUrl(effectiveUrl)
+        val canonical = DedupeEngine.canonicalUrl(resolvedUrl)
         val hash = if (cleanText.isNotBlank()) DedupeEngine.fingerprint(cleanText) else ""
         val titleWasInferred = finalTitle.isBlank()
         val resolvedTitle = finalTitle.ifBlank { inferTitle(cleanText) }
 
         if (linkFail != null) {
             val itemId = attachItemId ?: saveUnanalyzedItem(
-                detectedApp, resolvedTitle, effectiveUrl, canonical, cleanText, workingRaw, mediaPaths, finalAuthor
+                detectedApp, resolvedTitle, resolvedUrl, canonical, cleanText, workingRaw, mediaPaths, finalAuthor
             )
             val card = simpleCard(linkFail)
             ports.saveAnalysis(itemId, skill?.id ?: "none", "", -1, "未分析", TierTone.NEUTRAL, "{}", "[]", card.toString(), "local")
             return AnalyzeResult(itemId, skill?.id ?: "none", skill?.name ?: "默认", linkFail, -1, "未分析", TierTone.NEUTRAL, emptyList(), card, true)
         }
 
-        // 双维度智能去重：不同 canonicalUrl 绝不误判重；无 URL 时支持正文/标题近重复防抖
+        // 正文优先双维度智能去重：不同 canonicalUrl 绝不误判重；无 URL 时正文重合>=70%或同标题+正文>=38%
         if (attachItemId == null && !skipDedupe) {
             val hit = DedupeEngine.match(
-                rawUrl = effectiveUrl,
+                rawUrl = resolvedUrl,
                 cleanText = cleanText,
                 candidates = ports.recentCandidates(ports.nowMs() - DedupeEngine.WINDOW_MS),
                 nowMs = ports.nowMs(),
@@ -263,7 +265,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         }
 
         val itemId = attachItemId ?: saveUnanalyzedItem(
-            detectedApp, resolvedTitle, effectiveUrl, canonical, cleanText, workingRaw, mediaPaths, finalAuthor
+            detectedApp, resolvedTitle, resolvedUrl, canonical, cleanText, workingRaw, mediaPaths, finalAuthor
         )
         val useSkill = skill ?: return errorResult(itemId, "none", "未配置", "请先在工作台启用一个技能")
 

@@ -122,25 +122,42 @@ class ReadAccessibilityService : AccessibilityService() {
             return PrivacyRules.isWeChatArticleClass(lastClass)
         }
 
+        fun isEcommerceSafeToRead(): Boolean {
+            val s = self ?: return false
+            if (!ReadWhitelistDefaults.isEcommerceApp(lastPkg)) return true
+            if (PrivacyRules.isEcommerceBlockedClass(lastClass)) return false
+            val root = runCatching { s.rootInActiveWindow }.getOrNull()
+            if (root != null && ReadWhitelistDefaults.normalizePkg(s.pkgOf(root)) == ReadWhitelistDefaults.normalizePkg(lastPkg)) {
+                if (s.hasEcommerceSensitiveUi(root)) return false
+            }
+            return true
+        }
+
         /** 返回 CapturedPage(智能识别标题, 清洗后的干净正文, 截屏文件路径列表) */
         fun captureCurrentPage(
             onProgress: ((step: Int, total: Int) -> Unit)? = null,
-            stopBurst: AtomicBoolean? = null
+            stopBurst: AtomicBoolean? = null,
+            allowAutoScroll: Boolean = true
         ): CapturedPage {
             val s = self ?: return CapturedPage("", "", emptyList())
             if (!isWatch(lastPkg)) return CapturedPage("", "", emptyList())
             if (lastPkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return CapturedPage("", "", emptyList())
+            if (ReadWhitelistDefaults.isEcommerceApp(lastPkg) && !isEcommerceSafeToRead()) return CapturedPage("", "", emptyList())
 
             val appHint = nameOf(lastPkg)
-            if (lastPkg == "com.xingin.xhs") {
+            if (lastPkg == "com.xingin.xhs" && allowAutoScroll) {
                 return captureXiaohongshuPage(s, onProgress, stopBurst)
+            }
+            if (lastPkg == "com.zhihu.android" && allowAutoScroll) {
+                return captureZhihuPage(s, onProgress, stopBurst)
             }
             val (headerLines, rawTree) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
             val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
             var bestTitle = ContentCleaner.pickBestTitle(headerLines, cleanedTree, appHint)
 
             val isImageApp = ReadWhitelistDefaults.isImageApp(lastPkg)
-            if (cleanedTree.length >= 220 && !isImageApp) {
+            val isSingleShot = ReadWhitelistDefaults.isSingleShotImageApp(lastPkg)
+            if (cleanedTree.length >= 220 && !isImageApp && !isSingleShot) {
                 return CapturedPage(bestTitle, cleanedTree, emptyList())
             }
 
@@ -190,6 +207,81 @@ class ReadAccessibilityService : AccessibilityService() {
                 waited += step
             }
             return stopBurst?.get() != true
+        }
+
+        /**
+         * 知乎「自动滚屏读全文」：
+         * - 仅在悬浮球主动点按时触发（allowAutoScroll = true），纯文本不截图、零视觉 Token 消耗；
+         * - 自动识别评论区 / 下一个回答 / 文末编辑时间并及时刹停，避免杂音混入。
+         */
+        private fun captureZhihuPage(
+            s: ReadAccessibilityService,
+            onProgress: ((step: Int, total: Int) -> Unit)?,
+            stopBurst: AtomicBoolean?
+        ): CapturedPage {
+            val appHint = "知乎"
+            val dm = s.resources.displayMetrics
+            val sw = dm.widthPixels.toFloat()
+            val sh = dm.heightPixels.toFloat()
+            val maxPages = 10
+
+            val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|广告)")
+            val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "赞同了该回答")
+
+            val (firstHeaders, firstBody) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
+            val collectedLines = ArrayList<String>()
+            val seenNorm = HashSet<String>()
+            var staleCount = 0
+
+            fun appendScreen(rawBody: String): Pair<Int, Boolean> {
+                var addedChars = 0
+                var shouldStop = false
+                for (rawLine in rawBody.lineSequence()) {
+                    val line = rawLine.trim()
+                    if (line.isEmpty()) continue
+                    if (cutRegex.containsMatchIn(line)) {
+                        shouldStop = true
+                        break
+                    }
+                    if (endMarkers.any { line.contains(it) }) {
+                        shouldStop = true
+                        continue
+                    }
+                    val norm = line.replace(Regex("\\s+"), "")
+                    if (norm.length >= 2 && seenNorm.add(norm)) {
+                        collectedLines.add(line)
+                        addedChars += norm.length
+                    }
+                }
+                return addedChars to shouldStop
+            }
+
+            onProgress?.invoke(1, maxPages)
+            var (_, hitEnd) = appendScreen(firstBody)
+            var step = 1
+            while (!hitEnd && step < maxPages && stopBurst?.get() != true) {
+                if (!s.performSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.24f, 340L)) break
+                if (!interruptibleSleep(520L, stopBurst)) break
+                step++
+                onProgress?.invoke(step, maxPages)
+                val nextBody = runCatching { s.readScreenTree().second }.getOrDefault("")
+                val (added, endFlag) = appendScreen(nextBody)
+                if (endFlag) {
+                    hitEnd = true
+                    break
+                }
+                if (added < 35) {
+                    staleCount++
+                    if (staleCount >= 2) break
+                } else {
+                    staleCount = 0
+                }
+            }
+
+            val mergedRaw = collectedLines.joinToString("\n")
+            val cleaned = ContentCleaner.clean(mergedRaw, appHint).cleanText
+            val bestTitle = ContentCleaner.pickBestTitle(firstHeaders, cleaned, appHint)
+            return CapturedPage(bestTitle, cleaned, emptyList())
         }
 
         /**
@@ -360,7 +452,8 @@ class ReadAccessibilityService : AccessibilityService() {
                 if (lastPkg != pkg) return@execute
                 if (!SettingsStore.isAutoReadEnabled(this) || !SettingsStore.isPackageWhitelisted(this, pkg)) return@execute
                 if (pkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return@execute
-                val captured = captureCurrentPage()
+                if (ReadWhitelistDefaults.isEcommerceApp(pkg) && !isEcommerceSafeToRead()) return@execute
+                val captured = captureCurrentPage(allowAutoScroll = false)
                 if (captured.text.length < 80 && captured.shots.isEmpty()) {
                     MediaFiles.deletePaths(this, captured.shots)
                     return@execute
@@ -567,6 +660,25 @@ class ReadAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun hasEcommerceSensitiveUi(root: AccessibilityNodeInfo): Boolean {
+        var count = 0
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        val texts = ArrayList<String>(64)
+        while (stack.isNotEmpty() && count < 400) {
+            val n = stack.removeLast()
+            count++
+            val t = n.text?.toString()?.trim().orEmpty()
+            val d = n.contentDescription?.toString()?.trim().orEmpty()
+            if (t.isNotEmpty()) texts.add(t)
+            if (d.isNotEmpty()) texts.add(d)
+            for (i in 0 until n.childCount) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addFirst(it) }
+            }
+        }
+        return PrivacyRules.hasEcommerceSensitiveMarker(texts)
     }
 
     private fun hasWeChatChatUi(root: AccessibilityNodeInfo): Boolean {

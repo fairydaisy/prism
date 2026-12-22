@@ -34,6 +34,7 @@ import com.jarvis.pocket.v2.data.PipelineHost
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.scoring.TierTone
 import com.jarvis.pocket.v2.ui.MainActivity
 import com.jarvis.pocket.v2.ui.share.ClipActivity
@@ -345,6 +346,10 @@ class FloatingOrbService : Service() {
             showBubble("隐私保护：不读取微信聊天窗口，长按可「读取剪贴板」", -1L)
             return
         }
+        if (ReadWhitelistDefaults.isEcommerceApp(pkg) && !ReadAccessibilityService.isEcommerceSafeToRead()) {
+            showBubble("隐私保护：不读取订单、地址与支付页面", -1L)
+            return
+        }
 
         val app = ReadAccessibilityService.nameOf(pkg)
         busy = true
@@ -356,10 +361,15 @@ class FloatingOrbService : Service() {
             val captured = runCatching {
                 ReadAccessibilityService.captureCurrentPage(
                     onProgress = { step, total ->
-                        val label = if (pkg == "com.xingin.xhs") "巡航 $step/$total · 点按停止" else "连拍 $step/$total · 点按结束"
+                        val label = when (pkg) {
+                            "com.xingin.xhs" -> "巡航 $step/$total · 点按停止"
+                            "com.zhihu.android" -> "读全文 $step/$total · 点按停止"
+                            else -> "连拍 $step/$total · 点按结束"
+                        }
                         handler.post { setStatus(label) }
                     },
-                    stopBurst = stopBurst
+                    stopBurst = stopBurst,
+                    allowAutoScroll = true
                 )
             }.getOrDefault(ReadAccessibilityService.CapturedPage("", "", emptyList()))
             bursting = false
