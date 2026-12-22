@@ -897,7 +897,7 @@ fun SettingsScreen(
                     HairlineDivider()
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "硬性隐私黑名单：微信聊天/支付/朋友圈、密码与输入框、手机号/身份证/银行卡号。",
+                        text = "硬性隐私黑名单：微信聊天/支付/朋友圈、电商订单/地址/支付页、密码与输入框、手机号/身份证/银行卡号。",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.textMuted
                     )

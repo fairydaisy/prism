@@ -14,6 +14,16 @@ object PrivacyRules {
         "切换到按住说话", "按住 说话", "按住说话", "更多功能按钮，已折叠", "表情", "微信支付"
     )
 
+    val ECOMMERCE_BLOCKED_CLASSES = listOf(
+        "Pay", "Cashier", "Checkout", "Order", "Address", "Cart",
+        "Wallet", "Alipay", "Settlement", "Refund", "Login", "Auth", "Verify"
+    )
+    val ECOMMERCE_SENSITIVE_MARKERS = setOf(
+        "确认订单", "提交订单", "立即支付", "去结算", "确认付款", "实付款",
+        "收货地址", "新增收货地址", "订单详情", "订单编号", "免密支付",
+        "Place your order", "Shipping address", "Proceed to checkout"
+    )
+
     private val sensitiveIdRe = Regex(
         "(?i)(password|passwd|pwd|verify|verification|captcha|otp|smscode|sms_code|bankcard|cardnum|idcard|id_card)",
         RegexOption.IGNORE_CASE
@@ -32,6 +42,21 @@ object PrivacyRules {
         if (cls.isBlank()) return false
         if (isWeChatBlockedClass(cls)) return false
         return WECHAT_ARTICLE_CLASSES.any { cls.contains(it, ignoreCase = true) }
+    }
+
+    fun isEcommerceBlockedClass(cls: String): Boolean {
+        if (cls.isBlank()) return false
+        return ECOMMERCE_BLOCKED_CLASSES.any { cls.contains(it, ignoreCase = true) }
+    }
+
+    fun hasEcommerceSensitiveMarker(texts: Collection<String>): Boolean {
+        if (texts.isEmpty()) return false
+        return texts.any { t ->
+            val trimmed = t.trim()
+            trimmed.isNotEmpty() && ECOMMERCE_SENSITIVE_MARKERS.any { marker ->
+                trimmed.equals(marker, ignoreCase = true) || trimmed.contains(marker, ignoreCase = true)
+            }
+        }
     }
 
     fun isSensitiveViewId(viewId: String): Boolean {

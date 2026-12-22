@@ -53,8 +53,8 @@ object LinkFetcher {
         }
 
         var finalUrl = url
-        var html = ""
         var lastErr: Exception? = null
+        var bestFailure: ParsedPage? = null
         val zhihu = HtmlUtils.siteOf(url).contains("zhihu")
         val attempts = if (zhihu) {
             if (userCookie.isBlank() && cookieJar["www.zhihu.com"].isNullOrBlank()) {
@@ -67,16 +67,53 @@ object LinkFetcher {
 
         for ((target, ua) in attempts) {
             try {
-                html = fetch(target, ua, userCookie.trim()) { finalUrl = it }
-                if (html.isNotBlank()) break
+                finalUrl = target
+                val html = fetch(target, ua, userCookie.trim()) { finalUrl = it }
+                if (html.isNotBlank()) {
+                    val parsed = SiteAdapterRegistry.parseHtml(html, url, finalUrl, HtmlUtils.siteOf(finalUrl), MAX_CHARS)
+                    if (parsed.ok) return parsed
+                    if (bestFailure == null || (!bestFailure.reason.contains("验证") && parsed.reason.contains("验证"))) {
+                        bestFailure = parsed
+                    }
+                }
             } catch (e: Exception) {
                 lastErr = e
             }
         }
-        if (html.isBlank()) {
-            return ParsedPage("", "", HtmlUtils.siteOf(url), false, describe(lastErr), url)
+        return bestFailure ?: ParsedPage("", "", HtmlUtils.siteOf(url), false, describe(lastErr), url)
+    }
+
+    /** 校验知乎登录态 Cookie 是否有效（优先 api/v4/me，降级检查首页是否跳转登录墙）。 */
+    fun verifyZhihuCookie(cookie: String): Pair<Boolean, String> {
+        val clean = cookie.trim()
+        if (!clean.contains("z_c0=")) return false to "缺少 z_c0"
+        return try {
+            val meJson = fetchTextSimple(
+                "https://www.zhihu.com/api/v4/me?include=url_token,name",
+                UA_DESKTOP,
+                clean,
+                "https://www.zhihu.com/"
+            )
+            if (meJson.isNotBlank()) {
+                val obj = runCatching { JSONObject(meJson) }.getOrNull()
+                val name = obj?.optString("name").orEmpty().ifBlank { obj?.optString("url_token").orEmpty() }
+                if (name.isNotBlank()) return true to name
+            }
+            var finalUrl = "https://www.zhihu.com/"
+            val html = fetch("https://www.zhihu.com/", UA_DESKTOP, clean) { finalUrl = it }
+            if (finalUrl.contains("/signin", ignoreCase = true) || finalUrl.contains("/login", ignoreCase = true)) {
+                return false to "跳转到登录页"
+            }
+            if (finalUrl.contains("/account/unhuman", ignoreCase = true)) {
+                return false to "触发安全验证"
+            }
+            if (html.contains("js-initialData") || html.contains("urlToken")) {
+                return true to "已登录"
+            }
+            false to "未识别到登录信息"
+        } catch (e: Exception) {
+            false to describe(e)
         }
-        return SiteAdapterRegistry.parseHtml(html, url, finalUrl, HtmlUtils.siteOf(finalUrl), MAX_CHARS)
     }
 
     private fun fetchBilibiliVideo(
@@ -301,12 +338,18 @@ object LinkFetcher {
                 "Referer",
                 if (host.contains("zhihu")) "https://www.zhihu.com/" else "https://$host/"
             )
-            val cookie = if (host.contains("zhihu") || host.contains("xiaohongshu") || host.contains("xhslink")) {
-                userCookie.ifBlank { cookieJar[host] }
-            } else {
-                cookieJar[host]
+            if (ua == UA_DESKTOP) {
+                conn.setRequestProperty("Sec-Fetch-Dest", "document")
+                conn.setRequestProperty("Sec-Fetch-Mode", "navigate")
+                conn.setRequestProperty("Sec-Fetch-Site", "same-origin")
             }
-            if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
+            val jarCookie = cookieJar[host].orEmpty()
+            val cookie = if (host.contains("zhihu") || host.contains("xiaohongshu") || host.contains("xhslink")) {
+                mergeCookies(userCookie, jarCookie)
+            } else {
+                jarCookie
+            }
+            if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
             val code = conn.responseCode
             absorb(conn, host)
             if (code in 300..399) {
@@ -371,9 +414,30 @@ object LinkFetcher {
         return if (t.startsWith("http")) t else "https://$t"
     }
 
+    private fun mergeCookies(base: String, overlay: String): String {
+        if (base.isBlank()) return overlay.trim()
+        if (overlay.isBlank()) return base.trim()
+        val map = LinkedHashMap<String, String>()
+        fun putAll(raw: String, overwrite: Boolean) {
+            for (part in raw.split(';')) {
+                val p = part.trim()
+                val eq = p.indexOf('=')
+                if (eq <= 0) continue
+                val key = p.substring(0, eq).trim()
+                val value = p.substring(eq + 1).trim()
+                if (key.isEmpty() || value.isEmpty()) continue
+                if (overwrite || !map.containsKey(key)) map[key] = value
+            }
+        }
+        putAll(overlay, overwrite = true)
+        putAll(base, overwrite = true)
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     private fun demobilizeZhihu(u: String): String =
         if (!u.contains("zhihu.com")) u
         else u.replace("://m.zhihu.com/", "://www.zhihu.com/")
+            .replace("://zhihu.com/", "://www.zhihu.com/")
 
     private fun mobilize(u: String): String =
         if (!u.contains("zhihu.com")) u

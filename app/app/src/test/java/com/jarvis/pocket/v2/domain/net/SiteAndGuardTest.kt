@@ -1,5 +1,7 @@
 package com.jarvis.pocket.v2.domain.net
 
+import com.jarvis.pocket.v2.domain.capture.PrivacyRules
+import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -64,6 +66,92 @@ class SiteAndGuardTest {
         org.junit.Assert.assertEquals("目标答主", parsed.author)
         assertTrue(parsed.text.contains("完整的未折叠知乎回答正文内容"))
         assertFalse(parsed.text.contains("错误的其他回答内容"))
+    }
+
+    @Test
+    fun zhihuAnswerShortUrlRedirectToCanonicalQuestionUrlSucceeds() {
+        val fullContent = "这是从知乎 App 分享出来的短链接 /answer/456，经服务端正常重定向至 /question/123/answer/456 后得到的完整回答正文，包含足够字数和完整论述过程，绝不能被误判为未登录重定向。"
+        val html = """
+            <html>
+              <head><title>问题标题 - 知乎</title></head>
+              <body>
+                <script id="js-initialData" type="text/json">
+                {
+                  "initialState": {
+                    "entities": {
+                      "answers": {
+                        "456": {
+                          "id": "456",
+                          "content": "<p>$fullContent</p>",
+                          "question": {"title": "为什么短链接重定向不应被误杀？"},
+                          "author": {"name": "答主甲"}
+                        }
+                      }
+                    }
+                  }
+                }
+                </script>
+              </body>
+            </html>
+        """.trimIndent()
+        val parsed = SiteAdapterRegistry.parseHtml(
+            html,
+            "https://www.zhihu.com/answer/456",
+            "https://www.zhihu.com/question/123/answer/456",
+            "zhihu.com"
+        )
+        assertTrue(parsed.ok)
+        org.junit.Assert.assertEquals("为什么短链接重定向不应被误杀？", parsed.title)
+        assertTrue(parsed.text.contains("完整的回答正文") || parsed.text.contains("完整回答正文"))
+    }
+
+    @Test
+    fun zhihuSigninRedirectIsRejected() {
+        val parsed = SiteAdapterRegistry.parseHtml(
+            "<html><title>知乎 - 有问题，就会有答案</title><body>请登录</body></html>",
+            "https://www.zhihu.com/question/123/answer/456",
+            "https://www.zhihu.com/signin?next=%2Fquestion%2F123%2Fanswer%2F456",
+            "zhihu.com"
+        )
+        assertFalse(parsed.ok)
+        assertTrue(parsed.reason.contains("未登录") || parsed.reason.contains("过期"))
+    }
+
+    @Test
+    fun whitelistIncludesBrowsersAndEcommerceWithSafeDefaults() {
+        val defaults = ReadWhitelistDefaults.defaultEnabledMap()
+        val browsers = listOf("com.android.chrome", "com.microsoft.emmx", "com.vivo.browser", "com.quark.browser", "mark.via")
+        for (pkg in browsers) {
+            assertTrue("$pkg should be recognized as browser", ReadWhitelistDefaults.isKnown(pkg))
+            assertTrue("$pkg should be browser", ReadWhitelistDefaults.isBrowserApp(pkg))
+            org.junit.Assert.assertEquals("com.android.chrome", ReadWhitelistDefaults.normalizePkg(pkg))
+        }
+        assertFalse(defaults["com.android.chrome"] == true)
+
+        val shops = listOf(
+            "com.taobao.taobao",
+            "com.jingdong.app.mall",
+            "com.xunmeng.pinduoduo",
+            "com.shizhuang.duapp",
+            "com.iherb",
+            "com.amazon.mShop.android.shopping"
+        )
+        for (pkg in shops) {
+            assertTrue("$pkg should be ecommerce", ReadWhitelistDefaults.isEcommerceApp(pkg))
+            assertTrue("$pkg should be single-shot image", ReadWhitelistDefaults.isSingleShotImageApp(pkg))
+            assertFalse("$pkg auto-read should default OFF", defaults[pkg] == true)
+        }
+        org.junit.Assert.assertEquals("com.amazon.mShop.android.shopping", ReadWhitelistDefaults.normalizePkg("cn.amazon.mShop.android"))
+    }
+
+    @Test
+    fun privacyRulesBlockEcommerceCheckoutAndAddress() {
+        assertTrue(PrivacyRules.isEcommerceBlockedClass("com.taobao.android.purchase.PayCashierActivity"))
+        assertTrue(PrivacyRules.isEcommerceBlockedClass("com.jingdong.app.mall.OrderDetailActivity"))
+        assertFalse(PrivacyRules.isEcommerceBlockedClass("com.taobao.tao.detail.activity.DetailActivity"))
+        assertTrue(PrivacyRules.hasEcommerceSensitiveMarker(listOf("实付款", "提交订单")))
+        assertTrue(PrivacyRules.hasEcommerceSensitiveMarker(listOf("Proceed to checkout")))
+        assertFalse(PrivacyRules.hasEcommerceSensitiveMarker(listOf("商品参数", "成分表", "规格")))
     }
 
     @Test

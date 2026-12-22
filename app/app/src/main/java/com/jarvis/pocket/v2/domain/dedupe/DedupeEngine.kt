@@ -27,6 +27,7 @@ object DedupeEngine {
     const val MIN_EFFECTIVE_CHARS = 120
     const val MIN_NEAR_DUPE_CHARS = 60
     const val NEAR_DUPE_TEXT_THRESHOLD = 0.70
+    const val NEAR_DUPE_WITH_SAME_TITLE_THRESHOLD = 0.38
     const val NEAR_DUPE_TITLE_THRESHOLD = 0.80
     private const val HASH_PREFIX = "s2:"
     private val GENERIC_TITLES = setOf("图片内容", "无标题", "（无标题）", "未命名", "分享内容")
@@ -193,22 +194,50 @@ object DedupeEngine {
                 )
             }
 
-            // 规则 3：双方均无 URL 时（如小红书图文连拍/截图），增加正文与标题近重复判定
+            // 规则 3：双方均无 URL 时（如小红书/知乎读屏），正文优先查重；绝不因仅标题相同而误拦不同回答
             if (targetUrl.isBlank() && candUrl.isBlank()) {
-                val candBodyForNear = extractPrimaryBody(c.textSample)
-                val targetBodyForNear = extractPrimaryBody(cleanText)
-                val nearTextMatch = cleanOkForNear &&
+                val candPrimary = extractPrimaryBody(c.textSample)
+                val targetPrimary = extractPrimaryBody(cleanText)
+                val candBodyStripped = stripLeadingTitle(candPrimary, c.title)
+                val targetBodyStripped = stripLeadingTitle(targetPrimary, title)
+                val candBodyForNear = if (effectiveChars(candBodyStripped) >= 20) candBodyStripped else candPrimary
+                val targetBodyForNear = if (effectiveChars(targetBodyStripped) >= 20) targetBodyStripped else targetPrimary
+
+                val bothBodyValid = cleanOkForNear &&
                     c.textSample.isNotBlank() &&
                     effectiveChars(c.textSample) >= MIN_NEAR_DUPE_CHARS &&
-                    (shingleJaccard(cleanText, c.textSample) >= NEAR_DUPE_TEXT_THRESHOLD ||
-                        (effectiveChars(candBodyForNear) >= MIN_NEAR_DUPE_CHARS &&
-                            effectiveChars(targetBodyForNear) >= MIN_NEAR_DUPE_CHARS &&
-                            shingleJaccard(targetBodyForNear, candBodyForNear) >= NEAR_DUPE_TEXT_THRESHOLD))
+                    effectiveChars(candBodyForNear) >= MIN_NEAR_DUPE_CHARS &&
+                    effectiveChars(targetBodyForNear) >= MIN_NEAR_DUPE_CHARS
+
+                val bodySim = if (bothBodyValid) {
+                    maxOf(
+                        shingleJaccard(targetBodyForNear, candBodyForNear),
+                        shingleJaccard(targetPrimary, candPrimary)
+                    )
+                } else {
+                    0.0
+                }
+                val rawSim = if (cleanOkForNear && c.textSample.isNotBlank() && effectiveChars(c.textSample) >= MIN_NEAR_DUPE_CHARS) {
+                    // 仅在双方未带相同问题标题前缀时兜底全文本比较，防止短回答因共享长问题标题被误判
+                    val targetNorm = normalizedCompact(cleanText)
+                    val candNorm = normalizedCompact(c.textSample)
+                    val sharesTitle = validTargetTitle.isNotBlank() &&
+                        c.title.trim().let { it !in GENERIC_TITLES && normalizedCompact(it).length >= 8 } &&
+                        titleSimilarity(validTargetTitle, c.title.trim()) >= NEAR_DUPE_TITLE_THRESHOLD
+                    if (sharesTitle) 0.0 else if (targetNorm.isNotEmpty() && candNorm.isNotEmpty()) shingleJaccard(cleanText, c.textSample) else 0.0
+                } else {
+                    0.0
+                }
+                val effectiveSim = maxOf(bodySim, rawSim)
+
                 val validCandTitle = c.title.trim().takeIf { it !in GENERIC_TITLES && normalizedCompact(it).length >= 8 }.orEmpty()
                 val nearTitleMatch = validTargetTitle.isNotBlank() &&
                     validCandTitle.isNotBlank() &&
                     titleSimilarity(validTargetTitle, validCandTitle) >= NEAR_DUPE_TITLE_THRESHOLD
-                if (nearTextMatch || nearTitleMatch) {
+
+                val hitStrongBody = effectiveSim >= NEAR_DUPE_TEXT_THRESHOLD
+                val hitSameTitleAndBody = nearTitleMatch && bodySim >= NEAR_DUPE_WITH_SAME_TITLE_THRESHOLD
+                if (hitStrongBody || hitSameTitleAndBody) {
                     return DuplicateHit(
                         itemId = c.itemId,
                         createdAt = c.createdAt,
@@ -221,6 +250,24 @@ object DedupeEngine {
             }
         }
         return null
+    }
+
+    private fun stripLeadingTitle(text: String, title: String): String {
+        val tNorm = normalizedCompact(title)
+        if (tNorm.length < 6) return text
+        val trimmed = text.trimStart()
+        val sample = trimmed.take(minOf(trimmed.length, title.length + 40))
+        val sNorm = normalizedCompact(sample)
+        if (!sNorm.startsWith(tNorm)) return text
+        // 按紧凑字符数映射回原始索引
+        var count = 0
+        var idx = 0
+        while (idx < trimmed.length && count < tNorm.length) {
+            val ch = trimmed[idx].lowercaseChar()
+            if (ch.isLetterOrDigit()) count++
+            idx++
+        }
+        return trimmed.substring(idx).trimStart(' ', '\t', '\n', '：', ':', '？', '?', '—', '-', '·')
     }
 
     private fun extractPrimaryBody(text: String): String {
