@@ -8,12 +8,15 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
+import com.jarvis.pocket.v2.domain.vision.CapabilityResolver
 import com.jarvis.pocket.v2.domain.vision.VisionPresets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -138,8 +141,95 @@ object SettingsStore {
         bump()
     }
 
+    // ---------- 统一国内免 VPN 模型托管 ----------
+
+    fun unifiedProvider(ctx: Context): UnifiedProviderConfig {
+        val p = sp(ctx)
+        val kindName = p.getString("unified_kind", UnifiedProviderKind.NONE.name)
+        val kind = runCatching { UnifiedProviderKind.valueOf(kindName ?: "") }
+            .getOrDefault(UnifiedProviderKind.NONE)
+        return UnifiedProviderConfig(
+            kind = kind,
+            apiKey = SecretBox.unseal(ctx, p.getString("unified_key", "") ?: ""),
+            textModel = p.getString("unified_text_model", "") ?: "",
+            visionModel = p.getString("unified_vision_model", "") ?: ""
+        )
+    }
+
+    fun saveUnifiedProvider(ctx: Context, cfg: UnifiedProviderConfig) {
+        sp(ctx).edit()
+            .putString("unified_kind", cfg.kind.name)
+            .putString("unified_key", SecretBox.seal(ctx, cfg.apiKey.trim()))
+            .putString("unified_text_model", cfg.textModel.trim())
+            .putString("unified_vision_model", cfg.visionModel.trim())
+            .apply()
+        bump()
+    }
+
+    fun effectivePreset(ctx: Context): ModelPreset =
+        CapabilityResolver.resolveMainPreset(unifiedProvider(ctx), currentPreset(ctx))
+
     fun effectiveVision(ctx: Context): EffectiveVisionEndpoint? =
-        VisionPresets.resolve(visionConfig(ctx), presets(ctx), currentPreset(ctx))
+        CapabilityResolver.resolveVision(unifiedProvider(ctx), visionConfig(ctx), presets(ctx), currentPreset(ctx))
+
+    fun effectiveSearchConfig(ctx: Context): SearchConfig =
+        CapabilityResolver.resolveSearch(unifiedProvider(ctx), searchConfig(ctx))
+
+    fun effectiveVideoConfig(ctx: Context): VideoParseConfig =
+        CapabilityResolver.resolveVideo(unifiedProvider(ctx), videoConfig(ctx))
+
+    // ---------- 多选启用集合（智能匹配候选池） ----------
+
+    fun enabledSkillIds(ctx: Context, allIds: Collection<String>): Set<String> {
+        val raw = sp(ctx).getString("enabled_skill_ids_json", null)
+        if (raw.isNullOrBlank()) return allIds.toSet()
+        return try {
+            val arr = JSONArray(raw)
+            val parsed = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i).trim()
+                if (id.isNotBlank() && id in allIds) parsed.add(id)
+            }
+            if (parsed.isEmpty()) allIds.toSet() else parsed
+        } catch (_: Exception) {
+            allIds.toSet()
+        }
+    }
+
+    fun setEnabledSkillIds(ctx: Context, ids: Set<String>) {
+        sp(ctx).edit().putString("enabled_skill_ids_json", JSONArray(ids.toList()).toString()).apply()
+        bump()
+    }
+
+    fun enabledRubricIds(ctx: Context, allIds: Collection<String>): Set<String> {
+        val raw = sp(ctx).getString("enabled_rubric_ids_json", null)
+        if (raw.isNullOrBlank()) return allIds.toSet()
+        return try {
+            val arr = JSONArray(raw)
+            val parsed = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i).trim()
+                if (id.isNotBlank() && id in allIds) parsed.add(id)
+            }
+            if (parsed.isEmpty()) allIds.toSet() else parsed
+        } catch (_: Exception) {
+            allIds.toSet()
+        }
+    }
+
+    fun setEnabledRubricIds(ctx: Context, ids: Set<String>) {
+        sp(ctx).edit().putString("enabled_rubric_ids_json", JSONArray(ids.toList()).toString()).apply()
+        bump()
+    }
+
+    // ---------- 解析后自动清理本地图片缓存 ----------
+
+    fun isAutoCleanImages(ctx: Context): Boolean = sp(ctx).getBoolean("auto_clean_images", true)
+
+    fun setAutoCleanImages(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean("auto_clean_images", enabled).apply()
+        bump()
+    }
 
     // ---------- 视频多模态 / 音频转写配置 ----------
 

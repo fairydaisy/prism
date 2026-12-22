@@ -57,8 +57,10 @@ object LinkFetcher {
         var lastErr: Exception? = null
         val zhihu = HtmlUtils.siteOf(url).contains("zhihu")
         val attempts = if (zhihu) {
-            if (cookieJar["www.zhihu.com"].isNullOrBlank()) bootstrap("https://www.zhihu.com/", UA_MOBILE)
-            listOf(mobilize(url) to UA_MOBILE, url to UA_MOBILE, url to UA_DESKTOP)
+            if (userCookie.isBlank() && cookieJar["www.zhihu.com"].isNullOrBlank()) {
+                bootstrap("https://www.zhihu.com/", UA_DESKTOP)
+            }
+            listOf(demobilizeZhihu(url) to UA_DESKTOP, url to UA_DESKTOP, mobilize(url) to UA_MOBILE)
         } else {
             listOf(url to UA_DESKTOP, url to UA_MOBILE, url to UA_WECHAT)
         }
@@ -295,7 +297,10 @@ object LinkFetcher {
             conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
             conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             val host = HtmlUtils.siteOf(current)
-            conn.setRequestProperty("Referer", "https://$host/")
+            conn.setRequestProperty(
+                "Referer",
+                if (host.contains("zhihu")) "https://www.zhihu.com/" else "https://$host/"
+            )
             val cookie = if (host.contains("zhihu") || host.contains("xiaohongshu") || host.contains("xhslink")) {
                 userCookie.ifBlank { cookieJar[host] }
             } else {
@@ -365,6 +370,10 @@ object LinkFetcher {
         if (t.isEmpty()) return ""
         return if (t.startsWith("http")) t else "https://$t"
     }
+
+    private fun demobilizeZhihu(u: String): String =
+        if (!u.contains("zhihu.com")) u
+        else u.replace("://m.zhihu.com/", "://www.zhihu.com/")
 
     private fun mobilize(u: String): String =
         if (!u.contains("zhihu.com")) u

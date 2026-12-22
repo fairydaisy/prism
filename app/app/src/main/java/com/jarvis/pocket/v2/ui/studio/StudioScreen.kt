@@ -143,11 +143,12 @@ fun StudioScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
-            listOf("技能", "评分插件", "雷达").forEachIndexed { idx, title ->
+            listOf("技能", "评分", "雷达").forEachIndexed { idx, title ->
                 SegmentedButton(
                     selected = pagerState.currentPage == idx,
                     onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
-                    shape = SegmentedButtonDefaults.itemShape(idx, 3)
+                    shape = SegmentedButtonDefaults.itemShape(idx, 3),
+                    icon = {}
                 ) { Text(title) }
             }
         }
@@ -170,6 +171,13 @@ fun StudioScreen(
 private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Modifier) {
     val c = JarvisTheme.colors
     val ctx = LocalContext.current
+    val smartOn = ui.automation.autoSelectSkill || ui.automation.autoSelectRubric
+    val enabledCount = ui.skills.count { it.enabled }
+    val crispSwitchColors = SwitchDefaults.colors(
+        uncheckedBorderColor = c.textMuted,
+        uncheckedTrackColor = c.cardMuted,
+        uncheckedThumbColor = c.textSecondary
+    )
     var editingSkill by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showGallery by remember { mutableStateOf(false) }
 
@@ -200,13 +208,20 @@ private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Mo
             }
         }
 
+        if (smartOn && ui.skills.isNotEmpty()) {
+            SectionLabel(
+                "已启用 $enabledCount/${ui.skills.size} · 参与智能匹配",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
+
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(ui.skills, key = { it.id }) { skill ->
-                val isCurrent = skill.id == ui.activeSkillId || skill.enabled
+                val isSelectedManual = skill.id == ui.activeSkillId
                 SurfaceCard(onClick = { editingSkill = skill.id to SkillText.toText(skill) }) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -230,11 +245,19 @@ private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Mo
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        FilterChip(
-                            selected = isCurrent,
-                            onClick = { vm.activateSkill(skill.id) },
-                            label = { Text(if (isCurrent) "当前" else "启用") }
-                        )
+                        if (smartOn) {
+                            Switch(
+                                checked = skill.enabled,
+                                onCheckedChange = { vm.setSkillEnabled(skill.id, it) },
+                                colors = crispSwitchColors
+                            )
+                        } else {
+                            FilterChip(
+                                selected = isSelectedManual,
+                                onClick = { vm.activateSkill(skill.id) },
+                                label = { Text(if (isSelectedManual) "当前" else "选用") }
+                            )
+                        }
                     }
                 }
             }
@@ -306,6 +329,13 @@ private fun SkillsPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Mo
 @Composable
 private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifier = Modifier) {
     val c = JarvisTheme.colors
+    val smartOn = ui.automation.autoSelectSkill || ui.automation.autoSelectRubric
+    val enabledCount = ui.rubrics.count { it.enabled }
+    val crispSwitchColors = SwitchDefaults.colors(
+        uncheckedBorderColor = c.textMuted,
+        uncheckedTrackColor = c.cardMuted,
+        uncheckedThumbColor = c.textSecondary
+    )
     var editingRubric by remember { mutableStateOf<ScoringRubric?>(null) }
 
     LazyColumn(
@@ -322,7 +352,7 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                     Icon(Icons.Rounded.Tune, null, tint = c.accent, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("启用评分插件", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                        Text("启用评分", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                         Text(
                             text = if (ui.scoringState.enabled) "已开启 · 附带质量评分" else "已关闭 · 纯内容分析",
                             style = MaterialTheme.typography.labelMedium,
@@ -332,11 +362,7 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                     Switch(
                         checked = ui.scoringState.enabled,
                         onCheckedChange = { vm.toggleScoringPlugin(it) },
-                        colors = SwitchDefaults.colors(
-                            uncheckedBorderColor = c.textMuted,
-                            uncheckedTrackColor = c.cardMuted,
-                            uncheckedThumbColor = c.textSecondary
-                        )
+                        colors = crispSwitchColors
                     )
                 }
             }
@@ -346,7 +372,7 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
             item {
                 EmptyPlaceholder(
                     icon = Icons.Rounded.Psychology,
-                    title = "评分与红旗已解耦关闭",
+                    title = "评分与红旗已关闭",
                     subtitle = "开启开关后可自由切换方案、增删评分维度与自定义权重"
                 )
             }
@@ -356,7 +382,8 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionLabel("评分方案", modifier = Modifier.weight(1f))
+                    val label = if (smartOn) "已启用 $enabledCount/${ui.rubrics.size} · 参与智能匹配" else "评分方案"
+                    SectionLabel(label, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
                         editingRubric = ScoringRubric(
                             id = RubricStore.newId(),
@@ -382,16 +409,20 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
 
             items(ui.rubrics, key = { it.id }) { r ->
                 val active = r.id == ui.scoringState.activeRubricId
-                SurfaceCard(onClick = { vm.selectRubric(r.id) }) {
+                SurfaceCard(onClick = {
+                    if (smartOn) vm.setRubricEnabled(r.id, !r.enabled) else vm.selectRubric(r.id)
+                }) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (active) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (active) c.accent else c.textMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
+                            if (!smartOn) {
+                                Icon(
+                                    imageVector = if (active) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (active) c.accent else c.textMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
                             Text(
                                 text = r.name,
                                 style = MaterialTheme.typography.titleMedium,
@@ -400,6 +431,14 @@ private fun ScoringPluginPane(ui: AppUiState, vm: AppViewModel, modifier: Modifi
                             )
                             IconButton(onClick = { editingRubric = r }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Rounded.Edit, "编辑", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            if (smartOn) {
+                                Spacer(Modifier.width(4.dp))
+                                Switch(
+                                    checked = r.enabled,
+                                    onCheckedChange = { vm.setRubricEnabled(r.id, it) },
+                                    colors = crispSwitchColors
+                                )
                             }
                         }
                         Spacer(Modifier.height(6.dp))

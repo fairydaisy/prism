@@ -107,4 +107,23 @@ class ContentCleanerTest {
         assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("完全无关的棒球赛事", body))
         assertFalse(ContentCleaner.isLikelyWeakOrTruncatedTitle("睡眠不足如何影响情绪与记忆", body))
     }
+
+    @Test
+    fun xhsTitleSkipsHeaderAuthorAndMergePreservesBodyAndOcr() {
+        val body = "【笔记正文】\n30天搭建低摩擦阅读习惯的真实复盘\n每天只需留出15分钟，先砍掉推荐流再做结构化摘录，效果非常明显。"
+        val title = ContentCleaner.pickBestTitle(
+            headerLines = listOf("爱生活的喵酱", "关注"),
+            bodyText = body,
+            appHint = "小红书"
+        )
+        assertEquals("30天搭建低摩擦阅读习惯的真实复盘", title)
+
+        val tree = "这是图片下方完整的小红书笔记正文，描述了具体的预算分配、踩坑总结以及三个可执行步骤。"
+        val ocr = "第1步：列清固定支出\n第2步：保留弹性预算"
+        val merged = ContentCleaner.mergeBodyAndOcr(tree, ocr, "小红书")
+        assertTrue(merged.contains("【笔记正文】"))
+        assertTrue(merged.contains("这是图片下方完整的小红书笔记正文"))
+        assertTrue(merged.contains("【图片文字】"))
+        assertTrue(merged.contains("第1步：列清固定支出"))
+    }
 }

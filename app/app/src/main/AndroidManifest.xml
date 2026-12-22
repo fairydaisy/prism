@@ -63,6 +63,11 @@
             android:noHistory="true"
             android:theme="@style/Theme.JarvisV2.Transparent" />
 
+        <activity
+            android:name=".ui.settings.SiteLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

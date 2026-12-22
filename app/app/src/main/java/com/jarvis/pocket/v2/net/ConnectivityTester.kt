@@ -6,6 +6,8 @@ import android.net.Uri
 import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
@@ -14,6 +16,7 @@ import com.jarvis.pocket.v2.domain.net.LlmErrorClassifier
 import com.jarvis.pocket.v2.domain.net.UrlGuard
 import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
+import com.jarvis.pocket.v2.domain.vision.CapabilityResolver
 import com.jarvis.pocket.v2.domain.vision.VisionPresets
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,6 +27,17 @@ data class ProbeResult(
 )
 
 object ConnectivityTester {
+
+    fun testUnified(cfg: UnifiedProviderConfig): ProbeResult {
+        if (cfg.kind == UnifiedProviderKind.NONE) {
+            return ProbeResult(true, "当前为独立混搭模式")
+        }
+        if (!cfg.isReady) {
+            return ProbeResult(false, "请先填写 API Key")
+        }
+        val derived = CapabilityResolver.resolveMainPreset(cfg, ModelPreset("fallback", "", "", "", ""))
+        return testMainModel(derived)
+    }
 
     fun testMainModel(preset: ModelPreset): ProbeResult {
         if (!preset.isReady) return ProbeResult(false, "请先填写 Base URL 与 API Key")

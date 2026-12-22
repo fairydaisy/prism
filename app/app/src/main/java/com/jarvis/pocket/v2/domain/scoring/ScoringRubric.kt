@@ -38,7 +38,8 @@ data class ScoringRubric(
     val flagPenalty: Int = 0,
     val flagCap: Int = 3,
     val tiers: List<ScoreTier> = DEFAULT_TIERS,
-    val builtIn: Boolean = false
+    val builtIn: Boolean = false,
+    val enabled: Boolean = true
 ) {
     val weightSum: Int get() = dimensions.sumOf { it.weight.coerceAtLeast(0) }
 
@@ -266,6 +267,7 @@ object RubricJson {
             .put("flagCap", r.flagCap)
             .put("tiers", tiers)
             .put("builtIn", r.builtIn)
+            .put("enabled", r.enabled)
     }
 
     fun fromJson(o: JSONObject): ScoringRubric? {
@@ -327,7 +329,8 @@ object RubricJson {
             flagPenalty = o.optInt("flagPenalty", 0).coerceIn(0, 20),
             flagCap = o.optInt("flagCap", 3).coerceIn(0, 10),
             tiers = tiers.ifEmpty { ScoringRubric.DEFAULT_TIERS }.sortedByDescending { it.minScore },
-            builtIn = o.optBoolean("builtIn", false)
+            builtIn = o.optBoolean("builtIn", false),
+            enabled = o.optBoolean("enabled", true)
         )
     }
 }

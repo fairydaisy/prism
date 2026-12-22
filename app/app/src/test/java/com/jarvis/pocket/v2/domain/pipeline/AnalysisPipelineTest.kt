@@ -35,17 +35,23 @@ class AnalysisPipelineTest {
         var searchCfg: SearchConfig = SearchConfig(),
         var searchResults: List<SearchEvidence> = emptyList(),
         var routerResponse: String = "",
-        var extraSkills: List<Skill> = emptyList()
+        var extraSkills: List<Skill> = emptyList(),
+        var customRubrics: List<ScoringRubric>? = null,
+        var autoCleanImages: Boolean = false
     ) : PipelinePorts {
         var nextId = 1L
         val items = LinkedHashMap<Long, ArchiveItem>()
         val latestCards = HashMap<Long, JSONObject>()
         var lastSystemPrompt = ""
+        var lastRouterSystemPrompt = ""
         var lastTemperature = -1.0
         var lastUpdatedTitle = ""
         var chatCalls = 0
+        var routerCalls = 0
         var visionCalls = 0
         var searchCalls = 0
+        var favMarkedIds = ArrayList<Long>()
+        var cleanedMediaCalls = ArrayList<Pair<Long, List<String>>>()
 
         override fun loadSkills() = listOf(
             Skill(
@@ -61,8 +67,8 @@ class AnalysisPipelineTest {
         override fun currentPreset() = ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "sk-test", "deepseek-chat")
         override fun effectiveVision() = visionEndpoint
         override fun scoringPluginState() = ScoringPluginState(scoringEnabled, RubricPresets.ID_DAILY_BALANCED)
-        override fun activeRubric(): ScoringRubric = RubricPresets.all().first()
-        override fun loadRubrics(): List<ScoringRubric> = RubricPresets.all()
+        override fun activeRubric(): ScoringRubric = (customRubrics ?: RubricPresets.all()).first()
+        override fun loadRubrics(): List<ScoringRubric> = customRubrics ?: RubricPresets.all()
         override fun automationConfig(): AutomationConfig = automation
         override fun searchConfig(): SearchConfig = searchCfg
         override fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> {
@@ -110,8 +116,10 @@ class AnalysisPipelineTest {
             baseUrl: String, apiKey: String, model: String, system: String,
             user: String, maxTokens: Int, temperature: Double, cancelToken: CancelToken?
         ): String {
-            if (system.contains("超轻量内容分类器") && routerResponse.isNotBlank()) {
-                return routerResponse
+            if (system.contains("超轻量内容分类器")) {
+                routerCalls++
+                lastRouterSystemPrompt = system
+                if (routerResponse.isNotBlank()) return routerResponse
             }
             chatCalls++
             lastSystemPrompt = system
@@ -127,6 +135,13 @@ class AnalysisPipelineTest {
             return visionResponse
         }
         override fun onExcellentSaved(itemId: Long) {}
+        override fun markFavorite(itemId: Long) {
+            favMarkedIds.add(itemId)
+        }
+        override fun autoCleanImagesAfterAnalyze(): Boolean = autoCleanImages
+        override fun onImagesAnalyzedClean(itemId: Long, mediaPaths: List<String>) {
+            cleanedMediaCalls.add(itemId to mediaPaths)
+        }
         override fun consumeLastUsage(): LlmUsage = LlmUsage(promptTokens = 120, completionTokens = 80, totalTokens = 200)
         override fun log(msg: String) {}
         override fun nowMs() = 1_700_000_000_000L
@@ -220,7 +235,7 @@ class AnalysisPipelineTest {
 
     @Test
     fun dynamicRoutingCustomSkillTitleBackfillTempZeroAndOfflineFactCheck() {
-        val customSkill = Skill("custom_book", "书评拆解", desc = "拆解书籍与长篇方法论", systemPrompt = "你是书评人。", temperature = 0.7)
+        val customSkill = Skill("custom_book", "书评拆解", desc = "拆解书籍与长篇方法论", enabled = true, systemPrompt = "你是书评人。", temperature = 0.7)
         val ports = FakePorts(
             scoringEnabled = true,
             automation = AutomationConfig(
@@ -258,7 +273,7 @@ class AnalysisPipelineTest {
             searchCfg = SearchConfig(SearchProviderKind.TAVILY, "", "tvly-test", autoFactCheck = true),
             searchResults = listOf(SearchEvidence("权威综述", "https://nih.gov/sleep", "睡眠巩固海马体记忆")),
             routerResponse = """{"category":"science_explainer","reason":"心理学机制","claims":["睡眠巩固记忆"]}""",
-            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。")),
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", enabled = true, systemPrompt = "你是科普核查员。")),
             chatResponse = """{"oneLine":"机制基本成立","scores":{"F":85,"M":82,"C":80,"R":78},"flags":[],"sections":{"核查结论":"与NIH资料一致"}}"""
         )
         val body = "心理学研究表明深度睡眠有助于海马体巩固长期记忆，相关神经机制已被多次实验验证。".repeat(3)
@@ -283,7 +298,7 @@ class AnalysisPipelineTest {
                 autoFactCheck = false
             ),
             routerResponse = """{"category":"science_explainer","reason":"科普","claims":[]}""",
-            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。")),
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", enabled = true, systemPrompt = "你是科普核查员。")),
             chatResponse = """{"oneLine":"纯科普解读","sections":{"核心机制":"解释清晰"}}"""
         )
         val body = "心理学研究表明深度睡眠有助于海马体巩固长期记忆，相关神经机制已被多次实验验证。".repeat(3)
@@ -309,7 +324,7 @@ class AnalysisPipelineTest {
             searchCfg = SearchConfig(SearchProviderKind.TAVILY, "", "tvly-test", autoFactCheck = true),
             searchResults = listOf(SearchEvidence("权威科普", "https://example.org/science", "实验综述结论")),
             routerResponse = """{"category":"science_explainer","reason":"医学科普","claims":["维生素C防感冒"]}""",
-            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", systemPrompt = "你是科普核查员。"))
+            extraSkills = listOf(Skill("science_factcheck", "科普核查专员", enabled = true, systemPrompt = "你是科普核查员。"))
         ) {
             override fun chatVision(
                 baseUrl: String, apiKey: String, model: String, system: String,
@@ -339,5 +354,63 @@ class AnalysisPipelineTest {
         val body = "研究表明连续一周每晚睡眠少于六小时会削弱前额叶皮层的执行功能与情绪抑制能力，使决策风险偏好明显升高。".repeat(2)
         AnalysisPipeline(ports).analyze("知乎", "为什么睡眠不足会…", "https://www.zhihu.com/question/12345", body, "a11y")
         assertEquals("为什么睡眠不足会导致判断力下降", ports.lastUpdatedTitle)
+    }
+
+    @Test
+    fun smartRoutingOnlyConsidersEnabledSubsetOfSkillsAndRubrics() {
+        val enabledCustom = Skill("sk_on", "深度精读", desc = "已启用", enabled = true, systemPrompt = "精读")
+        val disabledCustom = Skill("sk_off", "爆款拆解", desc = "未启用", enabled = false, systemPrompt = "爆款")
+        val rbOn = RubricPresets.all().first().copy(enabled = true)
+        val rbOff = RubricPresets.all().last().copy(enabled = false)
+        val ports = FakePorts(
+            automation = AutomationConfig(autoSelectSkill = true, autoSelectRubric = true),
+            extraSkills = listOf(enabledCustom, disabledCustom),
+            customRubrics = listOf(rbOn, rbOff),
+            routerResponse = """{"category":"daily_opinion","skillId":"sk_off","rubricId":"${rbOff.id}","reason":"测试"}"""
+        )
+        val body = "这是一篇测试候选池范围的长文章，里面包含足够多的文字来触发完整分析管线与智能路由。".repeat(2)
+        val res = AnalysisPipeline(ports).analyze("知乎", "测试", "https://www.zhihu.com/p/555", body, "share")
+        // 路由菜单不得包含未启用技能；且即使模型返回了未启用技能 ID 也必须被候选池拦截
+        assertFalse(ports.lastRouterSystemPrompt.contains("sk_off"))
+        assertTrue(ports.lastRouterSystemPrompt.contains("sk_on"))
+        assertTrue(res.skillId == "analyze_universal" || res.skillId == "sk_on")
+        // 仅 1 套评分方案启用时直接选用，不传多余 rubric 菜单
+        assertEquals(rbOn.name, res.rubricName)
+    }
+
+    @Test
+    fun singleEnabledSkillAndRubricSkipRouterLlmCall() {
+        val rbOn = RubricPresets.all().first().copy(enabled = true)
+        val rbOff = RubricPresets.all().last().copy(enabled = false)
+        val ports = FakePorts(
+            automation = AutomationConfig(autoSelectSkill = true, autoSelectRubric = true, autoFactCheck = false),
+            customRubrics = listOf(rbOn, rbOff),
+            chatResponse = """{"oneLine":"精选内容","scores":{"I":90,"L":88,"U":86,"E":85},"flags":[],"sections":{"要点":"极佳"}}"""
+        )
+        val body = "高质量内容全文测试，包含详尽的实验论证与可复用框架，长度足够进入完整分析流程。".repeat(2)
+        val res = AnalysisPipeline(ports).analyze("知乎", "高分文章", "https://www.zhihu.com/p/666", body, "share")
+        assertEquals(0, ports.routerCalls)
+        assertEquals(TierTone.EXCELLENT, res.tierTone)
+        // 新分析达到精选档自动点亮收藏
+        assertTrue(ports.favMarkedIds.contains(res.itemId))
+    }
+
+    @Test
+    fun visionMergesBodyTextAndAutoCleansImagesAfterSuccessOnly() {
+        val ports = FakePorts(
+            visionEndpoint = EffectiveVisionEndpoint("https://open.bigmodel.cn/api/paas/v4", "zp-k", "glm-4v-flash"),
+            visionResponse = """{"oneLine":"解析完成","extractedText":"图上的关键步骤一与步骤二","scores":{"I":75,"L":75,"U":75,"E":75},"flags":[],"sections":{"总结":"好"}}""",
+            autoCleanImages = true
+        )
+        val bodyBelowImages = "这是小红书图片下方写得很详细的笔记正文，交代了实际购买成本、避坑点和使用一个月后的真实感受。"
+        val res = AnalysisPipeline(ports).analyze(
+            "小红书", "", "", bodyBelowImages, "a11y",
+            mediaPaths = listOf("/tmp/xhs_1.jpg"), preferVision = true
+        )
+        val saved = ports.findItem(res.itemId)!!
+        assertTrue(saved.cleanText.contains("小红书图片下方写得很详细的笔记正文"))
+        assertTrue(saved.cleanText.contains("图上的关键步骤一与步骤二"))
+        assertEquals(1, ports.cleanedMediaCalls.size)
+        assertEquals(listOf("/tmp/xhs_1.jpg"), ports.cleanedMediaCalls.first().second)
     }
 }

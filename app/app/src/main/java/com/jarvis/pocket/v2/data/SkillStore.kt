@@ -51,16 +51,17 @@ object SkillStore {
     fun all(ctx: Context): List<Skill> {
         ensureSeeded(ctx)
         val activeId = SettingsStore.activeSkillId(ctx)
-        val out = ArrayList<Skill>()
+        val rawList = ArrayList<Skill>()
         for (f in dir(ctx).listFiles() ?: emptyArray()) {
             if (!f.name.endsWith(EXT)) continue
             runCatching {
                 val id = f.name.removeSuffix(EXT)
                 val s = SkillText.parse(f.readText(Charsets.UTF_8), id)
-                if (s != null) out.add(s.copy(enabled = s.id == activeId || s.enabled))
+                if (s != null) rawList.add(s)
             }
         }
-        return out.sortedWith(
+        val enabledSet = SettingsStore.enabledSkillIds(ctx, rawList.map { it.id })
+        return rawList.map { it.copy(enabled = it.id in enabledSet) }.sortedWith(
             compareByDescending<Skill> { it.id == activeId }
                 .thenByDescending { it.id == "analyze_universal" }
                 .thenBy { it.name }
@@ -69,22 +70,43 @@ object SkillStore {
 
     fun get(ctx: Context, id: String): Skill? = all(ctx).firstOrNull { it.id == id }
 
+    /** 手动模式单选：只切换当前生效技能，不清空智能匹配的多选启用集合。 */
     fun activate(ctx: Context, id: String) {
-        val list = all(ctx)
-        for (s in list) {
-            val shouldEnable = s.id == id
-            if (s.enabled != shouldEnable) {
-                File(dir(ctx), "${s.id}$EXT").writeText(SkillText.toText(s.copy(enabled = shouldEnable)), Charsets.UTF_8)
-            }
-        }
         SettingsStore.setActiveSkillId(ctx, id)
         bump()
     }
 
+    /** 智能匹配模式多选：至少保留 1 条启用。 */
+    fun setEnabled(ctx: Context, id: String, enabled: Boolean): Boolean {
+        val list = all(ctx)
+        val cur = SettingsStore.enabledSkillIds(ctx, list.map { it.id }).toMutableSet()
+        if (enabled) {
+            cur.add(id)
+        } else {
+            if (cur.size <= 1 && id in cur) return false
+            cur.remove(id)
+        }
+        SettingsStore.setEnabledSkillIds(ctx, cur)
+        bump()
+        return true
+    }
+
     fun save(ctx: Context, skill: Skill) {
         ensureSeeded(ctx)
-        File(dir(ctx), "${skill.id}$EXT").writeText(SkillText.toText(skill), Charsets.UTF_8)
-        if (skill.enabled) SettingsStore.setActiveSkillId(ctx, skill.id)
+        val file = File(dir(ctx), "${skill.id}$EXT")
+        val isNew = !file.exists()
+        file.writeText(SkillText.toText(skill), Charsets.UTF_8)
+        if (isNew) {
+            val allIds = (dir(ctx).listFiles() ?: emptyArray())
+                .filter { it.name.endsWith(EXT) }
+                .map { it.name.removeSuffix(EXT) }
+            val cur = SettingsStore.enabledSkillIds(ctx, allIds).toMutableSet()
+            cur.add(skill.id)
+            SettingsStore.setEnabledSkillIds(ctx, cur)
+        }
+        if (skill.enabled && SettingsStore.activeSkillId(ctx).isBlank()) {
+            SettingsStore.setActiveSkillId(ctx, skill.id)
+        }
         bump()
     }
 
@@ -93,12 +115,16 @@ object SkillStore {
         if (list.size <= 1) return false
         val f = File(dir(ctx), "$id$EXT")
         if (f.exists()) f.delete()
+        val remainingIds = list.filter { it.id != id }.map { it.id }
+        val curEnabled = SettingsStore.enabledSkillIds(ctx, list.map { it.id }).toMutableSet()
+        curEnabled.remove(id)
+        if (curEnabled.isEmpty() && remainingIds.isNotEmpty()) curEnabled.add(remainingIds.first())
+        SettingsStore.setEnabledSkillIds(ctx, curEnabled)
         if (SettingsStore.activeSkillId(ctx) == id) {
-            val next = list.firstOrNull { it.id != id }?.id.orEmpty()
-            if (next.isNotBlank()) activate(ctx, next)
-        } else {
-            bump()
+            val next = remainingIds.firstOrNull().orEmpty()
+            if (next.isNotBlank()) SettingsStore.setActiveSkillId(ctx, next)
         }
+        bump()
         return true
     }
 

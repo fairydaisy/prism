@@ -355,7 +355,10 @@ class FloatingOrbService : Service() {
         worker.execute {
             val captured = runCatching {
                 ReadAccessibilityService.captureCurrentPage(
-                    onProgress = { step, total -> handler.post { setStatus("连拍 $step/$total · 点按结束") } },
+                    onProgress = { step, total ->
+                        val label = if (pkg == "com.xingin.xhs") "巡航 $step/$total · 点按停止" else "连拍 $step/$total · 点按结束"
+                        handler.post { setStatus(label) }
+                    },
                     stopBurst = stopBurst
                 )
             }.getOrDefault(ReadAccessibilityService.CapturedPage("", "", emptyList()))

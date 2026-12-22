@@ -17,8 +17,26 @@ data class ModelPreset(
 enum class VisionProviderKind(val label: String, val badge: String) {
     OCR_ONLY("仅本地离线 OCR", "零网络 · ML Kit"),
     ZHIPU_FREE("智谱免费看图", "免费 · glm-4v-flash"),
+    QWEN_VL("通义千问视觉", "qwen-vl-plus"),
     SILICONFLOW("硅基流动视觉", "Qwen2.5-VL"),
     CUSTOM("自定义 OpenAI 视觉", "兼容 /chat/completions")
+}
+
+enum class UnifiedProviderKind(val label: String, val badge: String) {
+    NONE("独立混搭", "按能力分别配置免费接口"),
+    ZHIPU("智谱 BigModel", "国内直连 · 免费文字 + 免费看图 + 联网"),
+    QWEN("通义千问 DashScope", "国内直连 · 文字 + 看图 + 联网 + 音频"),
+    SILICONFLOW("硅基流动 SiliconFlow", "国内直连 · 文字 + 视觉 + 免费 B站语音")
+}
+
+data class UnifiedProviderConfig(
+    val kind: UnifiedProviderKind = UnifiedProviderKind.NONE,
+    val apiKey: String = "",
+    val textModel: String = "",
+    val visionModel: String = ""
+) {
+    val isReady: Boolean
+        get() = kind != UnifiedProviderKind.NONE && apiKey.isNotBlank()
 }
 
 data class VisionConfig(

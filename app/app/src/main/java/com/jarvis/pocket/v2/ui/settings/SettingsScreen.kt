@@ -25,11 +25,15 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ControlCamera
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
@@ -68,6 +72,8 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
@@ -97,6 +103,8 @@ fun SettingsScreen(
     val c = JarvisTheme.colors
     val ctx = LocalContext.current
 
+    var showUnifiedDialog by remember { mutableStateOf(false) }
+    var mixExpanded by remember { mutableStateOf(!ui.unifiedProvider.isReady) }
     var showModelsDialog by remember { mutableStateOf(false) }
     var editingPreset by remember { mutableStateOf<ModelPreset?>(null) }
     var showVisionDialog by remember { mutableStateOf(false) }
@@ -130,16 +138,27 @@ fun SettingsScreen(
         else -> "${curPreset.name} · ${curPreset.model}"
     }
     val visionValue = when (ui.visionConfig.kind) {
-        VisionProviderKind.OCR_ONLY -> "仅本地 OCR"
+        VisionProviderKind.OCR_ONLY -> if (ui.unifiedProvider.isReady) "跟随统一托管" else "仅本地 OCR"
         VisionProviderKind.ZHIPU_FREE -> "智谱 · glm-4v-flash"
+        VisionProviderKind.QWEN_VL -> "通义 · qwen-vl-plus"
         VisionProviderKind.SILICONFLOW -> "硅基流动"
         VisionProviderKind.CUSTOM -> ui.visionConfig.model.ifBlank { "自定义" }
     }
     val videoValue = when (ui.videoConfig.mode) {
-        VideoAudioMode.SUBTITLE_DEEPSEEK -> "字幕优先"
+        VideoAudioMode.SUBTITLE_DEEPSEEK -> {
+            when (if (ui.unifiedProvider.isReady) ui.unifiedProvider.kind else UnifiedProviderKind.NONE) {
+                UnifiedProviderKind.SILICONFLOW -> "跟随统一 · ASR"
+                UnifiedProviderKind.QWEN -> "跟随统一 · Omni"
+                else -> "字幕优先"
+            }
+        }
         VideoAudioMode.GEMINI_DIRECT -> "Gemini 直传"
         VideoAudioMode.SILICONFLOW_ASR -> "硅基流动 ASR"
         VideoAudioMode.QWEN_OMNI -> "通义 Omni"
+    }
+    val unifiedValue = when {
+        ui.unifiedProvider.isReady -> "${ui.unifiedProvider.kind.label} · 已托管"
+        else -> "未启用 · 独立混搭"
     }
     val crispSwitchColors = SwitchDefaults.colors(
         uncheckedBorderColor = c.textMuted,
@@ -163,10 +182,10 @@ fun SettingsScreen(
 
         item {
             StatusDotBar(
-                modelReady = curPreset?.isReady == true,
+                modelReady = ui.effectiveMainReady,
                 a11yReady = ui.a11yReady,
                 orbReady = ui.orbRunning,
-                onFixModel = { showModelsDialog = true },
+                onFixModel = { showUnifiedDialog = true },
                 onFixA11y = { ReadAccessibilityService.openSettings(ctx) },
                 onFixOrb = {
                     if (FloatingOrbService.canOverlay(ctx)) vm.toggleOrbService()
@@ -183,44 +202,68 @@ fun SettingsScreen(
         item {
             SurfaceCard {
                 SettingRow(
-                    icon = Icons.Rounded.Key,
-                    title = "对话模型",
-                    value = modelValue,
-                    accentValue = curPreset?.isReady == true,
-                    onClick = { showModelsDialog = true }
+                    icon = Icons.Rounded.Hub,
+                    title = "统一模型服务",
+                    value = unifiedValue,
+                    accentValue = ui.unifiedProvider.isReady,
+                    onClick = { showUnifiedDialog = true }
                 )
                 HairlineDivider()
                 SettingRow(
-                    icon = Icons.Rounded.ImageSearch,
-                    title = "看图解析",
-                    value = visionValue,
-                    onClick = { showVisionDialog = true }
+                    icon = if (mixExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    title = "按能力独立混搭",
+                    value = if (mixExpanded) "收起" else "展开",
+                    onClick = { mixExpanded = !mixExpanded }
                 )
-                HairlineDivider()
-                SettingRow(
-                    icon = Icons.Rounded.VideoLibrary,
-                    title = "视频解析",
-                    value = videoValue,
-                    accentValue = ui.videoConfig.mode != VideoAudioMode.SUBTITLE_DEEPSEEK && ui.videoConfig.isReady,
-                    onClick = { showVideoDialog = true }
-                )
-                HairlineDivider()
-                val searchValue = when (ui.searchConfig.kind) {
-                    SearchProviderKind.NONE -> "主模型体检"
-                    SearchProviderKind.QWEN_SEARCH -> "通义联网"
-                    SearchProviderKind.ZHIPU_SEARCH -> "智谱联网"
-                    SearchProviderKind.KIMI_SEARCH -> "Kimi 联网"
-                    SearchProviderKind.TAVILY -> "Tavily"
-                    SearchProviderKind.BOCHA -> "博查"
-                    SearchProviderKind.CUSTOM -> "自定义"
+                if (mixExpanded) {
+                    HairlineDivider()
+                    SettingRow(
+                        icon = Icons.Rounded.Key,
+                        title = "对话模型",
+                        value = if (ui.unifiedProvider.isReady) "跟随统一托管" else modelValue,
+                        accentValue = ui.unifiedProvider.isReady || curPreset?.isReady == true,
+                        onClick = { showModelsDialog = true }
+                    )
+                    HairlineDivider()
+                    SettingRow(
+                        icon = Icons.Rounded.ImageSearch,
+                        title = "看图解析",
+                        value = visionValue,
+                        onClick = { showVisionDialog = true }
+                    )
+                    HairlineDivider()
+                    SettingRow(
+                        icon = Icons.Rounded.VideoLibrary,
+                        title = "视频解析",
+                        value = videoValue,
+                        accentValue = ui.videoConfig.mode != VideoAudioMode.SUBTITLE_DEEPSEEK && ui.videoConfig.isReady,
+                        onClick = { showVideoDialog = true }
+                    )
+                    HairlineDivider()
+                    val searchValue = when (ui.searchConfig.kind) {
+                        SearchProviderKind.NONE -> {
+                            when (if (ui.unifiedProvider.isReady) ui.unifiedProvider.kind else UnifiedProviderKind.NONE) {
+                                UnifiedProviderKind.ZHIPU -> "跟随统一 · 智谱"
+                                UnifiedProviderKind.QWEN -> "跟随统一 · 通义"
+                                else -> "主模型体检"
+                            }
+                        }
+                        SearchProviderKind.QWEN_SEARCH -> "通义联网"
+                        SearchProviderKind.ZHIPU_SEARCH -> "智谱联网"
+                        SearchProviderKind.KIMI_SEARCH -> "Kimi 联网"
+                        SearchProviderKind.TAVILY -> "Tavily"
+                        SearchProviderKind.BOCHA -> "博查"
+                        SearchProviderKind.CUSTOM -> "自定义"
+                    }
+                    SettingRow(
+                        icon = Icons.Rounded.Verified,
+                        title = "事实核查",
+                        value = searchValue,
+                        accentValue = ui.searchConfig.isReady ||
+                            (ui.unifiedProvider.isReady && ui.unifiedProvider.kind != UnifiedProviderKind.SILICONFLOW),
+                        onClick = { showSearchDialog = true }
+                    )
                 }
-                SettingRow(
-                    icon = Icons.Rounded.Verified,
-                    title = "事实核查",
-                    value = searchValue,
-                    accentValue = ui.searchConfig.isReady,
-                    onClick = { showSearchDialog = true }
-                )
             }
         }
 
@@ -290,6 +333,13 @@ fun SettingsScreen(
                     value = "$wlEnabledCount/${ReadWhitelistDefaults.RULES.size} 个应用",
                     onClick = { showWhitelistDialog = true }
                 )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.CleaningServices,
+                    title = "解析后自动清理图片",
+                    value = if (ui.autoCleanImages) "开启" else "关闭",
+                    onClick = { vm.setAutoCleanImages(!ui.autoCleanImages) }
+                )
             }
         }
 
@@ -346,6 +396,73 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    // ---------- 统一国内免 VPN 模型服务（单 Key 托管） ----------
+    if (showUnifiedDialog) {
+        var uKind by remember { mutableStateOf(ui.unifiedProvider.kind) }
+        var uKey by remember { mutableStateOf(ui.unifiedProvider.apiKey) }
+        var uTextModel by remember { mutableStateOf(ui.unifiedProvider.textModel) }
+        var uVisionModel by remember { mutableStateOf(ui.unifiedProvider.visionModel) }
+        var probing by remember { mutableStateOf(false) }
+        var probeRes by remember { mutableStateOf<ProbeResult?>(null) }
+        AlertDialog(
+            onDismissRequest = { showUnifiedDialog = false },
+            title = { Text("统一模型服务") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "国内直连免 VPN，填 1 个 Key 自动接管文字/看图/联网/音频；独立混搭项优先级更高。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
+                    UnifiedProviderKind.entries.forEach { k ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { uKind = k }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = uKind == k, onClick = { uKind = k })
+                            Column {
+                                Text(k.label, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                                Text(k.badge, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            }
+                        }
+                    }
+                    if (uKind != UnifiedProviderKind.NONE) {
+                        OutlinedTextField(uKey, { uKey = it }, label = { Text("API Key") }, singleLine = true)
+                        OutlinedTextField(uTextModel, { uTextModel = it }, label = { Text("文字模型 (留空用默认)") }, singleLine = true)
+                        OutlinedTextField(uVisionModel, { uVisionModel = it }, label = { Text("视觉模型 (留空用默认)") }, singleLine = true)
+                        ProbeActionRow(
+                            probing = probing,
+                            result = probeRes,
+                            onTest = {
+                                probing = true
+                                probeRes = null
+                                vm.probeUnifiedProvider(UnifiedProviderConfig(uKind, uKey, uTextModel, uVisionModel)) {
+                                    probing = false
+                                    probeRes = it
+                                }
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val saved = UnifiedProviderConfig(uKind, uKey, uTextModel, uVisionModel)
+                    vm.saveUnifiedProvider(saved)
+                    mixExpanded = !saved.isReady
+                    showUnifiedDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showUnifiedDialog = false }) { Text("取消") } }
+        )
     }
 
     // ---------- 对话模型列表与编辑 ----------
@@ -487,6 +604,7 @@ fun SettingsScreen(
                     }
 
                     val needFields = kind == VisionProviderKind.ZHIPU_FREE ||
+                        kind == VisionProviderKind.QWEN_VL ||
                         kind == VisionProviderKind.SILICONFLOW ||
                         kind == VisionProviderKind.CUSTOM
                     if (needFields) {
@@ -647,6 +765,29 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = c.textMuted
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showCookieDialog = false
+                                ctx.startActivity(SiteLoginActivity.createIntent(ctx, SiteLoginActivity.SITE_ZHIHU))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (ui.zhihuCookie.contains("z_c0=")) "重登知乎" else "登录知乎")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showCookieDialog = false
+                                ctx.startActivity(SiteLoginActivity.createIntent(ctx, SiteLoginActivity.SITE_BILIBILI))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (ui.biliCookie.contains("SESSDATA=")) "重登 B 站" else "登录 B 站")
+                        }
+                    }
                     OutlinedTextField(ep, { ep = it }, label = { Text("远端解析端点 (可选)") }, singleLine = true)
                     OutlinedTextField(zk, { zk = it }, label = { Text("知乎 Cookie") }, maxLines = 3)
                     OutlinedTextField(xk, { xk = it }, label = { Text("小红书 Cookie") }, maxLines = 3)
