@@ -69,19 +69,34 @@ object RubricStore {
 
     fun all(ctx: Context): List<ScoringRubric> {
         ensureSeeded(ctx)
-        val out = ArrayList<ScoringRubric>()
+        val rawList = ArrayList<ScoringRubric>()
         for (f in dir(ctx).listFiles() ?: emptyArray()) {
             if (!f.name.endsWith(".rubric.json")) continue
             runCatching {
                 val obj = JSONObject(f.readText(Charsets.UTF_8))
-                RubricJson.fromJson(obj)?.let { out.add(it) }
+                RubricJson.fromJson(obj)?.let { rawList.add(it) }
             }
         }
-        return out.sortedWith(
+        val enabledSet = SettingsStore.enabledRubricIds(ctx, rawList.map { it.id })
+        return rawList.map { it.copy(enabled = it.id in enabledSet) }.sortedWith(
             compareByDescending<ScoringRubric> { it.id == RubricPresets.ID_DAILY_BALANCED }
                 .thenByDescending { it.builtIn }
                 .thenBy { it.name }
         )
+    }
+
+    fun setEnabled(ctx: Context, id: String, enabled: Boolean): Boolean {
+        val list = all(ctx)
+        val cur = SettingsStore.enabledRubricIds(ctx, list.map { it.id }).toMutableSet()
+        if (enabled) {
+            cur.add(id)
+        } else {
+            if (cur.size <= 1 && id in cur) return false
+            cur.remove(id)
+        }
+        SettingsStore.setEnabledRubricIds(ctx, cur)
+        bump()
+        return true
     }
 
     fun activeRubric(ctx: Context): ScoringRubric {
@@ -94,8 +109,17 @@ object RubricStore {
 
     fun save(ctx: Context, rubric: ScoringRubric) {
         ensureSeeded(ctx)
-        File(dir(ctx), "${rubric.id}.rubric.json")
-            .writeText(RubricJson.toJson(rubric).toString(2), Charsets.UTF_8)
+        val target = File(dir(ctx), "${rubric.id}.rubric.json")
+        val isNew = !target.exists()
+        target.writeText(RubricJson.toJson(rubric).toString(2), Charsets.UTF_8)
+        if (isNew) {
+            val allIds = (dir(ctx).listFiles() ?: emptyArray())
+                .filter { it.name.endsWith(".rubric.json") }
+                .map { it.name.removeSuffix(".rubric.json") }
+            val cur = SettingsStore.enabledRubricIds(ctx, allIds).toMutableSet()
+            cur.add(rubric.id)
+            SettingsStore.setEnabledRubricIds(ctx, cur)
+        }
         bump()
     }
 
@@ -104,12 +128,16 @@ object RubricStore {
         if (all.size <= 1) return false
         val target = File(dir(ctx), "$id.rubric.json")
         if (target.exists()) target.delete()
+        val remainingIds = all.filter { it.id != id }.map { it.id }
+        val curEnabled = SettingsStore.enabledRubricIds(ctx, all.map { it.id }).toMutableSet()
+        curEnabled.remove(id)
+        if (curEnabled.isEmpty() && remainingIds.isNotEmpty()) curEnabled.add(remainingIds.first())
+        SettingsStore.setEnabledRubricIds(ctx, curEnabled)
         if (pluginState(ctx).activeRubricId == id) {
-            val next = all.firstOrNull { it.id != id }?.id ?: RubricPresets.ID_DAILY_BALANCED
+            val next = remainingIds.firstOrNull() ?: RubricPresets.ID_DAILY_BALANCED
             setActiveRubric(ctx, next)
-        } else {
-            bump()
         }
+        bump()
         return true
     }
 

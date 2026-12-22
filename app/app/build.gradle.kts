@@ -19,8 +19,8 @@ android {
         applicationId = "com.jarvis.pocket.v2"
         minSdk = 28
         targetSdk = 35
-        versionCode = 103
-        versionName = "2.3.0-beta1"
+        versionCode = 104
+        versionName = "2.4.0-beta1"
     }
 
     splits {

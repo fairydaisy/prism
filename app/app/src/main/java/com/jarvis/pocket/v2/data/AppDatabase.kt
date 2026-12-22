@@ -248,6 +248,12 @@ class AppDatabase private constructor(ctx: Context) :
         bump()
     }
 
+    fun clearMediaPaths(itemId: Long) {
+        val cv = ContentValues().apply { put("mediaPathsJson", "[]") }
+        writableDatabase.update("items", cv, "id = ?", arrayOf(itemId.toString()))
+        bump()
+    }
+
     fun setFav(itemId: Long, fav: Boolean) {
         writableDatabase.execSQL(
             "UPDATE items SET fav = ? WHERE id = ?",

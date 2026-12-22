@@ -249,27 +249,96 @@ object ZhihuAdapter : SiteAdapter {
             )
         }
 
-        val sb = StringBuilder()
-        var idx = html.indexOf("class=\"RichText")
-        var n = 0
-        while (idx >= 0 && n < 3 && sb.length < 8000) {
-            val chunk = HtmlUtils.balancedTag(html, idx)
-            if (!chunk.isNullOrBlank()) sb.append(HtmlUtils.strip(chunk)).append("\n\n")
-            idx = html.indexOf("class=\"RichText", idx + 16)
-            n++
+        val answerId = Regex("/answer/(\\d+)").find(finalUrl)?.groupValues?.get(1)
+            ?: Regex("/answer/(\\d+)").find(url)?.groupValues?.get(1)
+            ?: ""
+        val articleId = Regex("/p/(\\d+)").find(finalUrl)?.groupValues?.get(1)
+            ?: Regex("/p/(\\d+)").find(url)?.groupValues?.get(1)
+            ?: ""
+
+        // 优先走 SSR 页面内嵌 js-initialData，精确按 answerId/articleId 提取完整正文与原问题标题
+        val emb = extractEmbedded(html, answerId, articleId)
+        val embTitle = emb?.first.orEmpty().let { HtmlUtils.cleanTitle(it) }
+        val embBody = emb?.second.orEmpty()
+        var author = emb?.third?.take(40).orEmpty()
+
+        val rawBody = if (embBody.length >= 80) {
+            embBody
+        } else {
+            val sb = StringBuilder()
+            var idx = html.indexOf("class=\"RichText")
+            var n = 0
+            while (idx >= 0 && n < 3 && sb.length < 8000) {
+                val chunk = HtmlUtils.balancedTag(html, idx)
+                if (!chunk.isNullOrBlank()) sb.append(HtmlUtils.strip(chunk)).append("\n\n")
+                idx = html.indexOf("class=\"RichText", idx + 16)
+                n++
+            }
+            if (sb.length >= embBody.length) sb.toString() else embBody
         }
-        val emb = extractEmbedded(html)
-        val author = emb?.second?.take(40).orEmpty()
-        val rawBody = if (sb.length >= 80) sb.toString() else (emb?.first ?: sb.toString())
-        return finishText(rawBody, ogDesc, title, site, finalUrl, author, maxChars, "知乎")
+        val finalTitle = embTitle.ifBlank { title }
+        return finishText(rawBody, ogDesc, finalTitle, site, finalUrl, author, maxChars, "知乎")
     }
 
-    private fun extractEmbedded(html: String): Pair<String, String>? {
-        val m = Regex("id=\"js-initialData\"[^>]*>([\\s\\S]*?)</script>").find(html) ?: return null
+    private fun extractEmbedded(
+        html: String,
+        answerId: String,
+        articleId: String
+    ): Triple<String, String, String>? {
+        val m = Regex("<script[^>]+id=[\"']js-initialData[\"'][^>]*>([\\s\\S]*?)</script>", RegexOption.IGNORE_CASE)
+            .find(html) ?: return null
         return try {
             val root = JSONObject(m.groupValues[1].trim())
-            val ents = root.optJSONObject("initialState")?.optJSONObject("entities") ?: return null
+            val ents = root.optJSONObject("initialState")?.optJSONObject("entities")
+
+            // 1) 精确匹配 URL 指向的 answerId 或 articleId
+            if (answerId.isNotBlank() && ents != null) {
+                ents.optJSONObject("answers")?.optJSONObject(answerId)?.let { item ->
+                    val c = item.optString("content")
+                    if (c.isNotBlank()) {
+                        val t = item.optJSONObject("question")?.optString("title").orEmpty().trim()
+                        val a = item.optJSONObject("author")?.optString("name").orEmpty().trim()
+                        return Triple(t, HtmlUtils.strip(c), a.take(40))
+                    }
+                }
+            }
+            if (articleId.isNotBlank() && ents != null) {
+                ents.optJSONObject("articles")?.optJSONObject(articleId)?.let { item ->
+                    val c = item.optString("content")
+                    if (c.isNotBlank()) {
+                        val t = item.optString("title").orEmpty().trim()
+                        val a = item.optJSONObject("author")?.optString("name").orEmpty().trim()
+                        return Triple(t, HtmlUtils.strip(c), a.take(40))
+                    }
+                }
+            }
+
+            // 2) 有界递归兜底查找（适配结构微调）
+            if (answerId.isNotBlank()) {
+                findTypedObject(root, "answer", answerId, 0)?.let { item ->
+                    val c = item.optString("content")
+                    if (c.isNotBlank()) {
+                        val t = item.optJSONObject("question")?.optString("title").orEmpty().trim()
+                        val a = item.optJSONObject("author")?.optString("name").orEmpty().trim()
+                        return Triple(t, HtmlUtils.strip(c), a.take(40))
+                    }
+                }
+            }
+            if (articleId.isNotBlank()) {
+                findTypedObject(root, "article", articleId, 0)?.let { item ->
+                    val c = item.optString("content")
+                    if (c.isNotBlank()) {
+                        val t = item.optString("title").orEmpty().trim()
+                        val a = item.optJSONObject("author")?.optString("name").orEmpty().trim()
+                        return Triple(t, HtmlUtils.strip(c), a.take(40))
+                    }
+                }
+            }
+
+            // 3) 最终兜底：取 answers / articles 中正文最长项
+            if (ents == null) return null
             var best = ""
+            var bestTitle = ""
             var bestAuthor = ""
             for (kind in listOf("answers", "articles")) {
                 val obj = ents.optJSONObject(kind) ?: continue
@@ -279,14 +348,45 @@ object ZhihuAdapter : SiteAdapter {
                     val c = item.optString("content")
                     if (c.length > best.length) {
                         best = c
+                        bestTitle = if (kind == "answers") {
+                            item.optJSONObject("question")?.optString("title").orEmpty().trim()
+                        } else {
+                            item.optString("title").orEmpty().trim()
+                        }
                         bestAuthor = item.optJSONObject("author")?.optString("name").orEmpty().trim()
                     }
                 }
             }
-            if (best.isBlank()) null else (HtmlUtils.strip(best) to bestAuthor.take(40))
+            if (best.isBlank()) null else Triple(bestTitle, HtmlUtils.strip(best), bestAuthor.take(40))
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun findTypedObject(node: Any?, type: String, targetId: String, depth: Int): JSONObject? {
+        if (node == null || depth > 10) return null
+        if (node is JSONObject) {
+            val t = node.optString("type")
+            val id = node.optString("id")
+            if (t == type && id == targetId && node.optString("content").isNotBlank()) {
+                return node
+            }
+            val keys = node.keys()
+            while (keys.hasNext()) {
+                val child = node.opt(keys.next())
+                if (child is JSONObject || child is org.json.JSONArray) {
+                    findTypedObject(child, type, targetId, depth + 1)?.let { return it }
+                }
+            }
+        } else if (node is org.json.JSONArray) {
+            for (i in 0 until node.length()) {
+                val child = node.opt(i)
+                if (child is JSONObject || child is org.json.JSONArray) {
+                    findTypedObject(child, type, targetId, depth + 1)?.let { return it }
+                }
+            }
+        }
+        return null
     }
 }
 

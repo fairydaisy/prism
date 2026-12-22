@@ -1,10 +1,13 @@
 package com.jarvis.pocket.v2.capture
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Path
 import android.graphics.Rect
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -20,7 +23,9 @@ import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.Notifier
 import com.jarvis.pocket.v2.util.OcrEngine
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -127,6 +132,9 @@ class ReadAccessibilityService : AccessibilityService() {
             if (lastPkg == PrivacyRules.WECHAT_PKG && !isWeChatSafeToRead()) return CapturedPage("", "", emptyList())
 
             val appHint = nameOf(lastPkg)
+            if (lastPkg == "com.xingin.xhs") {
+                return captureXiaohongshuPage(s, onProgress, stopBurst)
+            }
             val (headerLines, rawTree) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
             val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
             var bestTitle = ContentCleaner.pickBestTitle(headerLines, cleanedTree, appHint)
@@ -145,13 +153,7 @@ class ReadAccessibilityService : AccessibilityService() {
             for (i in 0 until pages) {
                 if (i > 0 && stopBurst?.get() == true) break
                 if (i > 0) {
-                    var waited = 0L
-                    while (waited < PAGE_GAP_MS) {
-                        if (stopBurst?.get() == true) break
-                        runCatching { Thread.sleep(150) }
-                        waited += 150
-                    }
-                    if (stopBurst?.get() == true) break
+                    if (!interruptibleSleep(PAGE_GAP_MS, stopBurst)) break
                 }
                 if (pages > 1) onProgress?.invoke(i + 1, pages)
                 val bmp = ScreenCapture.grab(s, force = i > 0) ?: continue
@@ -172,17 +174,149 @@ class ReadAccessibilityService : AccessibilityService() {
             }
 
             val combinedOcr = ocrParts.joinToString("\n\n").trim()
-            val merged = when {
-                cleanedTree.isNotBlank() && combinedOcr.length > cleanedTree.length ->
-                    "$cleanedTree\n\n$combinedOcr".trim()
-                combinedOcr.isNotBlank() -> combinedOcr
-                else -> cleanedTree
-            }
+            val merged = ContentCleaner.mergeBodyAndOcr(cleanedTree, combinedOcr, appHint)
             if (bestTitle.isBlank()) {
                 bestTitle = ContentCleaner.pickBestTitle(headerLines, merged, appHint)
             }
             return CapturedPage(bestTitle, merged, shotFiles.map { it.absolutePath })
         }
+
+        private fun interruptibleSleep(ms: Long, stopBurst: AtomicBoolean?): Boolean {
+            var waited = 0L
+            while (waited < ms) {
+                if (stopBurst?.get() == true) return false
+                val step = minOf(120L, ms - waited)
+                runCatching { Thread.sleep(step) }
+                waited += step
+            }
+            return stopBurst?.get() != true
+        }
+
+        /**
+         * 小红书「全自动巡航」采集：
+         * 1) 自动读取轮播页码（如 1/6），左滑翻拍图片并做 8x8 均值哈希防重复末页刹停（上限 9 张）；
+         * 2) 拍完后自动上滑 1~2 屏读取图片下方的完整标题与笔记正文；
+         * 3) 互补合并正文与图片文字，标题严格跳过顶部作者昵称栏。
+         */
+        private fun captureXiaohongshuPage(
+            s: ReadAccessibilityService,
+            onProgress: ((step: Int, total: Int) -> Unit)?,
+            stopBurst: AtomicBoolean?
+        ): CapturedPage {
+            val ctx = s.applicationContext
+            val appHint = "小红书"
+            val dm = s.resources.displayMetrics
+            val sw = dm.widthPixels.toFloat()
+            val sh = dm.heightPixels.toFloat()
+
+            val (_, initialTree) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
+            val maxSlides = (s.detectXhsCarouselTotal() ?: 9).coerceIn(1, 9)
+
+            val shotFiles = ArrayList<File>()
+            val ocrParts = ArrayList<String>()
+            var lastHash: Long? = null
+            var lastOcrNorm = ""
+
+            for (i in 0 until maxSlides) {
+                if (i > 0 && stopBurst?.get() == true) break
+                onProgress?.invoke(i + 1, maxSlides)
+                val bmp = ScreenCapture.grab(s, force = i > 0) ?: continue
+                val imgHash = computeImageHash(bmp)
+                val file = try {
+                    ScreenCapture.saveJpeg(ctx, bmp)
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                } ?: continue
+
+                val ocrText = OcrEngine.recognizeSingle(ctx, file)
+                val cleanedOcr = ContentCleaner.clean(ocrText, appHint).cleanText
+                val normOcr = cleanedOcr.replace(Regex("\\s+"), "")
+
+                val sameVisual = lastHash != null && hammingDistance(lastHash, imgHash) <= 4
+                val sameText = normOcr.isEmpty() || lastOcrNorm.isEmpty() || PrivacyRules.isNearlySame(lastOcrNorm, normOcr)
+                if (i > 0 && sameVisual && sameText) {
+                    runCatching { file.delete() }
+                    break
+                }
+
+                shotFiles.add(file)
+                lastHash = imgHash
+                if (cleanedOcr.length >= 10 && (lastOcrNorm.isEmpty() || !PrivacyRules.isNearlySame(lastOcrNorm, normOcr))) {
+                    lastOcrNorm = normOcr
+                    ocrParts.add(cleanedOcr)
+                }
+
+                if (i < maxSlides - 1 && stopBurst?.get() != true) {
+                    val swiped = s.performSwipe(sw * 0.82f, sh * 0.36f, sw * 0.18f, sh * 0.36f, 260L)
+                    if (!swiped) break
+                    if (!interruptibleSleep(650L, stopBurst)) break
+                }
+            }
+
+            // 自动上滑读取图片下方的标题与完整笔记正文
+            var scrolledTree1 = ""
+            var scrolledTree2 = ""
+            if (stopBurst?.get() != true) {
+                if (s.performSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.24f, 320L)) {
+                    interruptibleSleep(550L, stopBurst)
+                    scrolledTree1 = runCatching { s.readScreenTree().second }.getOrDefault("")
+                    val initSet = initialTree.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toSet()
+                    val newChars = scrolledTree1.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() && it !in initSet }
+                        .sumOf { it.length }
+                    if (newChars >= 80 && stopBurst?.get() != true) {
+                        if (s.performSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.30f, 320L)) {
+                            interruptibleSleep(500L, stopBurst)
+                            scrolledTree2 = runCatching { s.readScreenTree().second }.getOrDefault("")
+                        }
+                    }
+                }
+            }
+
+            val mergedRawTree = listOf(initialTree, scrolledTree1, scrolledTree2)
+                .flatMap { it.lineSequence().map(String::trim) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString("\n")
+            val cleanedTree = ContentCleaner.clean(mergedRawTree, appHint).cleanText
+            val combinedOcr = ocrParts.joinToString("\n\n").trim()
+            val merged = ContentCleaner.mergeBodyAndOcr(cleanedTree, combinedOcr, appHint)
+            val bestTitle = ContentCleaner.pickBestTitle(emptyList(), cleanedTree.ifBlank { merged }, appHint)
+            return CapturedPage(bestTitle, merged, shotFiles.map { it.absolutePath })
+        }
+
+        private fun computeImageHash(bmp: Bitmap): Long {
+            val w = bmp.width
+            val h = bmp.height
+            if (w <= 0 || h <= 0) return 0L
+            val left = (w * 0.05f).toInt().coerceIn(0, w - 1)
+            val right = (w * 0.95f).toInt().coerceIn(left + 1, w)
+            val top = (h * 0.12f).toInt().coerceIn(0, h - 1)
+            val bottom = (h * 0.62f).toInt().coerceIn(top + 1, h)
+            val roiW = right - left
+            val roiH = bottom - top
+            val vals = IntArray(64)
+            var sum = 0L
+            for (r in 0 until 8) {
+                val py = top + (roiH * (r + 0.5f) / 8f).toInt().coerceIn(0, roiH - 1)
+                for (c in 0 until 8) {
+                    val px = left + (roiW * (c + 0.5f) / 8f).toInt().coerceIn(0, roiW - 1)
+                    val color = bmp.getPixel(px, py)
+                    val gray = (((color shr 16) and 0xFF) * 30 + ((color shr 8) and 0xFF) * 59 + (color and 0xFF) * 11) / 100
+                    vals[r * 8 + c] = gray
+                    sum += gray
+                }
+            }
+            val avg = sum / 64L
+            var hash = 0L
+            for (i in 0 until 64) {
+                if (vals[i] >= avg) hash = hash or (1L shl i)
+            }
+            return hash
+        }
+
+        private fun hammingDistance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
     }
 
     private var lastAutoAt = 0L
@@ -278,6 +412,66 @@ class ReadAccessibilityService : AccessibilityService() {
 
     private fun pkgOf(node: AccessibilityNodeInfo): String =
         runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
+
+    private fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+        return try {
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(100L, 1200L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val latch = CountDownLatch(1)
+            var ok = false
+            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok = true
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    ok = false
+                    latch.countDown()
+                }
+            }, null)
+            if (!dispatched) return false
+            latch.await(1500L, TimeUnit.MILLISECONDS)
+            ok
+        } catch (e: Exception) {
+            Logx.i("swipe gesture failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun detectXhsCarouselTotal(): Int? {
+        val ratioRe = Regex("^(\\d{1,2})/(\\d{1,2})$")
+        val root = runCatching {
+            windows?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.sortedByDescending { it.layer }
+                ?.firstOrNull { w -> w.root?.let { pkgOf(it) == "com.xingin.xhs" } == true }
+                ?.root
+        }.getOrNull() ?: rootInActiveWindow ?: return null
+        if (pkgOf(root) != "com.xingin.xhs") return null
+        var count = 0
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        while (stack.isNotEmpty() && count < 600) {
+            val n = stack.removeLast()
+            count++
+            val t = n.text?.toString()?.trim().orEmpty()
+            val d = n.contentDescription?.toString()?.trim().orEmpty()
+            for (cand in listOf(t, d)) {
+                val m = ratioRe.matchEntire(cand) ?: continue
+                val cur = m.groupValues[1].toIntOrNull() ?: continue
+                val total = m.groupValues[2].toIntOrNull() ?: continue
+                if (cur in 1..total && total in 2..15) return total
+            }
+            for (i in n.childCount - 1 downTo 0) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { stack.addLast(it) }
+            }
+        }
+        return null
+    }
 
     private fun readScreenTree(): Pair<List<String>, String> {
         val headerNodes = ArrayList<NodeText>()

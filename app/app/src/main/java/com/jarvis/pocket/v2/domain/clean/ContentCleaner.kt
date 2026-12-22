@@ -99,8 +99,12 @@ object ContentCleaner {
 
         fun isTruncated(s: String): Boolean = s.endsWith("...") || s.endsWith("…")
 
+        fun isSectionLabel(s: String): Boolean =
+            s == "笔记正文" || s == "图片文字" || s == "【笔记正文】" || s == "【图片文字】"
+
         fun usable(s: String, maxLen: Int): Boolean {
             if (s.length !in 6..maxLen) return false
+            if (isSectionLabel(s)) return false
             if (s in titleChromeWords || s.equals(appHint, ignoreCase = true)) return false
             if (isLikelyNoiseLine(s)) return false
             if (titleNoiseSubstrings.any { s.contains(it, ignoreCase = true) }) return false
@@ -109,16 +113,62 @@ object ContentCleaner {
             return true
         }
 
-        val cleanedHeaders = headerLines.map(::cleanCandidate)
-        cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && !isTruncated(it) && usable(it, 70) }?.let { return it }
-        cleanedHeaders.firstOrNull { !isTruncated(it) && usable(it, 60) }?.let { return it }
-        cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
-        cleanedHeaders.firstOrNull { usable(it, 60) }?.let { return it }
+        // 小红书详情页顶栏放的是作者昵称与关注按钮，跳过 headerLines，直接从图片下方正文提取真实标题
+        val isXhs = appHint.contains("小红书")
+        if (!isXhs) {
+            val cleanedHeaders = headerLines.map(::cleanCandidate)
+            cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && !isTruncated(it) && usable(it, 70) }?.let { return it }
+            cleanedHeaders.firstOrNull { !isTruncated(it) && usable(it, 60) }?.let { return it }
+            cleanedHeaders.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && usable(it, 70) }?.let { return it }
+            cleanedHeaders.firstOrNull { usable(it, 60) }?.let { return it }
+        }
 
-        val topBodyLines = bodyText.lineSequence().map(::cleanCandidate).take(8).toList()
+        val topBodyLines = bodyText.lineSequence().map(::cleanCandidate)
+            .filter { it.isNotBlank() && !isSectionLabel(it) }
+            .take(if (isXhs) 12 else 8)
+            .toList()
         topBodyLines.firstOrNull { (it.endsWith('？') || it.endsWith('?')) && !isTruncated(it) && usable(it, 70) }?.let { return it }
         topBodyLines.firstOrNull { !isTruncated(it) && usable(it, 48) }?.let { return it }
         return topBodyLines.firstOrNull { usable(it, 48) }.orEmpty()
+    }
+
+    /**
+     * 互补合并「无障碍正文树」与「OCR/视觉提取文字」，绝不因为某一方更短而丢弃另一方。
+     * 若一方已被另一方大幅覆盖（去除空白后包含或重合度极高），只保留较长一方避免重复。
+     */
+    fun mergeBodyAndOcr(treeBody: String, ocrText: String, appHint: String = ""): String {
+        val tree = treeBody.trim()
+        val ocr = ocrText.trim()
+        if (tree.isBlank()) return ocr
+        if (ocr.isBlank()) return tree
+
+        val normTree = tree.replace(Regex("[\\s\\p{P}]"), "")
+        val normOcr = ocr.replace(Regex("[\\s\\p{P}]"), "")
+        if (normTree.isNotEmpty() && normOcr.isNotEmpty()) {
+            if (normTree.contains(normOcr)) return tree
+            if (normOcr.contains(normTree)) return ocr
+            val shorter = if (normTree.length <= normOcr.length) normTree else normOcr
+            val longer = if (normTree.length <= normOcr.length) normOcr else normTree
+            if (shorter.length >= 24) {
+                var hits = 0
+                val step = maxOf(1, shorter.length / 40)
+                var total = 0
+                var i = 0
+                while (i + 4 <= shorter.length) {
+                    total++
+                    if (longer.contains(shorter.substring(i, i + 4))) hits++
+                    i += step
+                }
+                if (total > 0 && hits.toDouble() / total >= 0.78) {
+                    return if (tree.length >= ocr.length) tree else ocr
+                }
+            }
+        }
+        return if (appHint.contains("小红书")) {
+            "【笔记正文】\n$tree\n\n【图片文字】\n$ocr"
+        } else {
+            "$tree\n\n$ocr"
+        }
     }
 
     /** 判断无障碍抓到的标题是否偏弱、被截断或疑似与正文串台，若是则允许 AI 回填纠正。 */

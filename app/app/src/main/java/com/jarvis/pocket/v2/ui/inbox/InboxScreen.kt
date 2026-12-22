@@ -104,17 +104,10 @@ fun InboxScreen(
     }
 
     val scoringEnabled = ui.scoringState.enabled
-    val pageCount = if (scoringEnabled) 3 else 2
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 }) // 0 全部 / 1 收藏（高分精选自动点亮）
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(pageCount) {
-        if (pagerState.currentPage >= pageCount) {
-            pagerState.scrollToPage(0)
-        }
-    }
-
-    val modelReady = ui.currentPreset?.isReady == true
+    val modelReady = ui.effectiveMainReady
     val showDots = !modelReady || !ui.a11yReady || !ui.orbReadySafe()
     val autopilotOn = ui.automation.autopilotEnabled
 
@@ -238,13 +231,6 @@ fun InboxScreen(
                     onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
                     label = { Text("收藏") }
                 )
-                if (scoringEnabled) {
-                    FilterChip(
-                        selected = pagerState.currentPage == 2,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        label = { Text("精选") }
-                    )
-                }
                 Spacer(Modifier.weight(1f))
                 if (ui.items.isEmpty()) {
                     TextButton(onClick = onOpenDemo) {
@@ -273,14 +259,8 @@ fun InboxScreen(
             ) { page ->
                 val searchActive = searchOpen && (query.isNotBlank() || selectedApp.isNotBlank() || selectedCategory.isNotBlank())
                 val baseList = if (searchActive) (ui.searchResults ?: emptyList()) else ui.items
-                val pageFiltered = remember(baseList, page, scoringEnabled) {
-                    baseList.filter { item ->
-                        when (page) {
-                            1 -> item.fav
-                            2 -> scoringEnabled && (item.latestTone == TierTone.EXCELLENT || item.latestTotal >= 80)
-                            else -> true
-                        }
-                    }
+                val pageFiltered = remember(baseList, page) {
+                    if (page == 1) baseList.filter { it.fav } else baseList
                 }
                 val pageGrouped = remember(pageFiltered) { groupByDay(pageFiltered) }
 
@@ -288,7 +268,6 @@ fun InboxScreen(
                     val emptyTitle = when {
                         searchActive -> "未找到匹配内容"
                         page == 1 -> "暂无收藏"
-                        page == 2 -> "暂无精选"
                         else -> "收件箱为空"
                     }
                     EmptyPlaceholder(

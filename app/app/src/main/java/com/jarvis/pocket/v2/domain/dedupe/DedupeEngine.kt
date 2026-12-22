@@ -195,10 +195,15 @@ object DedupeEngine {
 
             // 规则 3：双方均无 URL 时（如小红书图文连拍/截图），增加正文与标题近重复判定
             if (targetUrl.isBlank() && candUrl.isBlank()) {
+                val candBodyForNear = extractPrimaryBody(c.textSample)
+                val targetBodyForNear = extractPrimaryBody(cleanText)
                 val nearTextMatch = cleanOkForNear &&
                     c.textSample.isNotBlank() &&
                     effectiveChars(c.textSample) >= MIN_NEAR_DUPE_CHARS &&
-                    shingleJaccard(cleanText, c.textSample) >= NEAR_DUPE_TEXT_THRESHOLD
+                    (shingleJaccard(cleanText, c.textSample) >= NEAR_DUPE_TEXT_THRESHOLD ||
+                        (effectiveChars(candBodyForNear) >= MIN_NEAR_DUPE_CHARS &&
+                            effectiveChars(targetBodyForNear) >= MIN_NEAR_DUPE_CHARS &&
+                            shingleJaccard(targetBodyForNear, candBodyForNear) >= NEAR_DUPE_TEXT_THRESHOLD))
                 val validCandTitle = c.title.trim().takeIf { it !in GENERIC_TITLES && normalizedCompact(it).length >= 8 }.orEmpty()
                 val nearTitleMatch = validTargetTitle.isNotBlank() &&
                     validCandTitle.isNotBlank() &&
@@ -216,5 +221,15 @@ object DedupeEngine {
             }
         }
         return null
+    }
+
+    private fun extractPrimaryBody(text: String): String {
+        val marker = "【笔记正文】"
+        val ocrMarker = "【图片文字】"
+        val start = text.indexOf(marker)
+        if (start < 0) return text
+        val after = text.substring(start + marker.length)
+        val end = after.indexOf(ocrMarker)
+        return (if (end >= 0) after.substring(0, end) else after).trim()
     }
 }

@@ -1,10 +1,15 @@
 package com.jarvis.pocket.v2.domain.vision
 
 import com.jarvis.pocket.v2.domain.importer.V1ConfigImporter
+import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
+import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.model.VisionProviderKind
+import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,5 +106,47 @@ class VisionAndImporterTest {
         assertEquals("daily_balanced", b.activeRubricId)
         assertEquals(OrbAppearance.FISH_MASCOT, b.orbStyle)
         assertEquals("tok-1", b.noteSync?.webhookToken)
+    }
+
+    @Test
+    fun capabilityResolverDerivesUnifiedAndRespectsMixAndMatchOverrides() {
+        val fallbackMain = ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "sk-ds", "deepseek-chat")
+        val zhipu = UnifiedProviderConfig(UnifiedProviderKind.ZHIPU, "zp-key")
+        assertEquals("glm-4-flash", CapabilityResolver.resolveMainPreset(zhipu, fallbackMain).model)
+        assertEquals("glm-4v-flash", CapabilityResolver.resolveVision(zhipu, VisionConfig(), emptyList(), null)?.model)
+        assertEquals(SearchProviderKind.ZHIPU_SEARCH, CapabilityResolver.resolveSearch(zhipu, SearchConfig()).kind)
+
+        // 若用户单独配置了 Tavily，则优先使用混搭覆盖
+        val customSearch = SearchConfig(SearchProviderKind.TAVILY, "", "tvly-1", autoFactCheck = true)
+        assertEquals(SearchProviderKind.TAVILY, CapabilityResolver.resolveSearch(zhipu, customSearch).kind)
+
+        val sf = UnifiedProviderConfig(UnifiedProviderKind.SILICONFLOW, "sf-key")
+        assertEquals(VideoAudioMode.SILICONFLOW_ASR, CapabilityResolver.resolveVideo(sf, VideoParseConfig()).mode)
+        assertEquals("Qwen/Qwen2.5-VL-72B-Instruct", CapabilityResolver.resolveVision(sf, VisionConfig(), emptyList(), null)?.model)
+
+        val qwen = UnifiedProviderConfig(UnifiedProviderKind.QWEN, "qw-key")
+        assertEquals(VideoAudioMode.QWEN_OMNI, CapabilityResolver.resolveVideo(qwen, VideoParseConfig()).mode)
+        assertEquals("qwen-vl-plus", CapabilityResolver.resolveVision(qwen, VisionConfig(), emptyList(), null)?.model)
+        assertEquals(SearchProviderKind.QWEN_SEARCH, CapabilityResolver.resolveSearch(qwen, SearchConfig()).kind)
+    }
+
+    @Test
+    fun v2BackupParsesUnifiedProviderEnabledPoolsAndAutoClean() {
+        val json = """
+            {
+              "schema": "dafeiyu-config/1",
+              "v2": true,
+              "unifiedProvider": {"kind":"ZHIPU","apiKey":"zp-99","textModel":"glm-4-flash","visionModel":"glm-4v-flash"},
+              "skillPrefs": {"default":"analyze_universal","enabledIds":["analyze_universal","science_factcheck"]},
+              "scoringPlugin": {"enabled":true,"activeRubricId":"daily_balanced","enabledIds":["daily_balanced","anti_hype"]},
+              "autoCleanImages": false
+            }
+        """.trimIndent()
+        val b = V1ConfigImporter.parse(json).getOrThrow()
+        assertEquals(UnifiedProviderKind.ZHIPU, b.unifiedProvider?.kind)
+        assertEquals("zp-99", b.unifiedProvider?.apiKey)
+        assertEquals(setOf("analyze_universal", "science_factcheck"), b.enabledSkillIds)
+        assertEquals(setOf("daily_balanced", "anti_hype"), b.enabledRubricIds)
+        assertEquals(false, b.autoCleanImages)
     }
 }

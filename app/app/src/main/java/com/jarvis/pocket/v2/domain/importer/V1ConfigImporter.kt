@@ -6,6 +6,8 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.Skill
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
@@ -36,7 +38,11 @@ data class ImportedV1Bundle(
     val scoringPluginEnabled: Boolean? = null,
     val activeRubricId: String = "",
     val rubrics: List<ScoringRubric> = emptyList(),
-    val orbStyle: OrbAppearance? = null
+    val orbStyle: OrbAppearance? = null,
+    val enabledSkillIds: Set<String>? = null,
+    val enabledRubricIds: Set<String>? = null,
+    val unifiedProvider: UnifiedProviderConfig? = null,
+    val autoCleanImages: Boolean? = null
 )
 
 /**
@@ -122,8 +128,17 @@ object V1ConfigImporter {
                 }
             }
 
-            val activeSkillId = root.optJSONObject("skillPrefs")?.optString("default").orEmpty().ifBlank {
+            val skillPrefsObj = root.optJSONObject("skillPrefs")
+            val activeSkillId = skillPrefsObj?.optString("default").orEmpty().ifBlank {
                 skills.firstOrNull { it.enabled }?.id.orEmpty()
+            }
+            val enabledSkillIds = skillPrefsObj?.optJSONArray("enabledIds")?.let { arr ->
+                val set = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) set.add(v)
+                }
+                if (set.isNotEmpty()) set else null
             }
 
             val automation = root.optJSONObject("automation")?.let { a ->
@@ -174,6 +189,28 @@ object V1ConfigImporter {
                 scoringObj.optBoolean("enabled", true)
             } else null
             val activeRubricId = scoringObj?.optString("activeRubricId").orEmpty().trim()
+            val enabledRubricIds = scoringObj?.optJSONArray("enabledIds")?.let { arr ->
+                val set = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) set.add(v)
+                }
+                if (set.isNotEmpty()) set else null
+            }
+
+            val unifiedProvider = root.optJSONObject("unifiedProvider")?.let { u ->
+                val kind = runCatching { UnifiedProviderKind.valueOf(u.optString("kind")) }
+                    .getOrDefault(UnifiedProviderKind.NONE)
+                UnifiedProviderConfig(
+                    kind = kind,
+                    apiKey = u.optString("apiKey").trim(),
+                    textModel = u.optString("textModel").trim(),
+                    visionModel = u.optString("visionModel").trim()
+                )
+            }
+            val autoCleanImages = if (root.has("autoCleanImages")) {
+                root.optBoolean("autoCleanImages", true)
+            } else null
 
             val rubrics = ArrayList<ScoringRubric>()
             val rArr = root.optJSONArray("rubrics")
@@ -208,7 +245,11 @@ object V1ConfigImporter {
                     scoringPluginEnabled = scoringEnabled,
                     activeRubricId = activeRubricId,
                     rubrics = rubrics,
-                    orbStyle = orbStyle
+                    orbStyle = orbStyle,
+                    enabledSkillIds = enabledSkillIds,
+                    enabledRubricIds = enabledRubricIds,
+                    unifiedProvider = unifiedProvider,
+                    autoCleanImages = autoCleanImages
                 )
             )
         } catch (e: Exception) {

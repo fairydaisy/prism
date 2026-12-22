@@ -23,6 +23,7 @@ import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.RadarRow
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
 import com.jarvis.pocket.v2.domain.model.Skill
+import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
 import com.jarvis.pocket.v2.domain.model.VisionConfig
 import com.jarvis.pocket.v2.domain.net.CancelToken
@@ -56,6 +57,9 @@ data class AppUiState(
     val activeSkillId: String = "",
     val presets: List<ModelPreset> = emptyList(),
     val currentPreset: ModelPreset? = null,
+    val unifiedProvider: UnifiedProviderConfig = UnifiedProviderConfig(),
+    val effectiveMainReady: Boolean = false,
+    val autoCleanImages: Boolean = true,
     val visionConfig: VisionConfig = VisionConfig(),
     val videoConfig: VideoParseConfig = VideoParseConfig(),
     val scoringState: ScoringPluginState = ScoringPluginState(),
@@ -127,6 +131,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val activeSkill = SettingsStore.activeSkillId(ctx)
             val presets = SettingsStore.presets(ctx)
             val currentPreset = SettingsStore.currentPreset(ctx)
+            val unified = SettingsStore.unifiedProvider(ctx)
+            val effectiveMainReady = SettingsStore.effectivePreset(ctx).isReady
+            val autoClean = SettingsStore.isAutoCleanImages(ctx)
             val vision = SettingsStore.visionConfig(ctx)
             val video = SettingsStore.videoConfig(ctx)
             val scoringState = RubricStore.pluginState(ctx)
@@ -142,6 +149,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 activeSkillId = activeSkill,
                 presets = presets,
                 currentPreset = currentPreset,
+                unifiedProvider = unified,
+                effectiveMainReady = effectiveMainReady,
+                autoCleanImages = autoClean,
                 visionConfig = vision,
                 videoConfig = video,
                 scoringState = scoringState,
@@ -340,6 +350,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun probeUnifiedProvider(cfg: UnifiedProviderConfig, onResult: (ProbeResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ConnectivityTester.testUnified(cfg)
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
     fun probeVision(cfg: VisionConfig, onResult: (ProbeResult) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val res = ConnectivityTester.testVision(cfg)
@@ -381,6 +398,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { SkillStore.activate(ctx, id) }
     }
 
+    fun setSkillEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!SkillStore.setEnabled(ctx, id, enabled)) {
+                showToast("至少保留一个启用技能")
+            }
+        }
+    }
+
     fun saveSkillFromText(id: String, rawText: String): Boolean {
         val parsed = SkillText.parse(rawText, id) ?: return false
         SkillStore.save(ctx, parsed)
@@ -399,6 +424,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectRubric(id: String) {
         RubricStore.setActiveRubric(ctx, id)
+    }
+
+    fun setRubricEnabled(id: String, enabled: Boolean) {
+        if (!RubricStore.setEnabled(ctx, id, enabled)) {
+            showToast("至少保留一套启用评分")
+        }
     }
 
     fun saveRubric(rubric: ScoringRubric) {
@@ -424,6 +455,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveVision(cfg: VisionConfig) = SettingsStore.saveVisionConfig(ctx, cfg)
+    fun saveUnifiedProvider(cfg: UnifiedProviderConfig) {
+        SettingsStore.saveUnifiedProvider(ctx, cfg)
+        showToast("已保存统一模型服务")
+    }
+    fun setAutoCleanImages(enabled: Boolean) = SettingsStore.setAutoCleanImages(ctx, enabled)
     fun saveVideoConfig(cfg: VideoParseConfig) {
         SettingsStore.saveVideoConfig(ctx, cfg)
         showToast("已保存视频解析配置")

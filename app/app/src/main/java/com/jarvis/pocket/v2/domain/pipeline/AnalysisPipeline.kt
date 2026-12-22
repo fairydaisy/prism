@@ -94,6 +94,9 @@ interface PipelinePorts {
         cancelToken: CancelToken?
     ): String
     fun onExcellentSaved(itemId: Long)
+    fun markFavorite(itemId: Long) {}
+    fun autoCleanImagesAfterAnalyze(): Boolean = false
+    fun onImagesAnalyzedClean(itemId: Long, mediaPaths: List<String>) {}
     fun consumeLastUsage(): LlmUsage? = null
     fun log(msg: String)
     fun nowMs(): Long = System.currentTimeMillis()
@@ -283,17 +286,21 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         val searchCfg = ports.searchConfig()
         val allSkills = ports.loadSkills()
         val allRubrics = ports.loadRubrics()
+        val enabledSkills = allSkills.filter { it.enabled }.ifEmpty { allSkills }
+        val enabledRubrics = allRubrics.filter { it.enabled }.ifEmpty { allRubrics }
 
+        val needSkillRoute = skillId.isNullOrBlank() && automation.autoSelectSkill && enabledSkills.size > 1
+        val needRubricRoute = skillId.isNullOrBlank() && scoringState.enabled && automation.autoSelectRubric && enabledRubrics.size > 1
         val shouldRoute = skillId.isNullOrBlank() &&
-            (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric) || automation.autoFactCheck || searchCfg.autoFactCheck)
+            (needSkillRoute || needRubricRoute || automation.autoFactCheck || searchCfg.autoFactCheck)
         var totalUsage = LlmUsage()
         val routeDecision: RouteDecision? = if (shouldRoute) {
             try {
                 val (dec, rUsage) = classifyContent(
                     preset = preset,
-                    allSkills = allSkills,
-                    allRubrics = allRubrics,
-                    includeRubrics = scoringState.enabled && automation.autoSelectRubric,
+                    candidateSkills = enabledSkills,
+                    candidateRubrics = enabledRubrics,
+                    includeRubrics = scoringState.enabled && automation.autoSelectRubric && enabledRubrics.size > 1,
                     appName = detectedApp,
                     title = resolvedTitle,
                     cleanText = cleanText,
@@ -308,11 +315,17 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         } else null
 
         val effectiveSkill = if (skillId.isNullOrBlank()) {
-            ContentRouter.resolveSkill(routeDecision, allSkills, useSkill, automation.autoSelectSkill) ?: useSkill
+            when {
+                automation.autoSelectSkill && enabledSkills.size == 1 -> enabledSkills.first()
+                else -> ContentRouter.resolveSkill(routeDecision, enabledSkills, useSkill, automation.autoSelectSkill) ?: useSkill
+            }
         } else useSkill
 
         val rubric = if (scoringState.enabled && effectiveSkill.allowScoring) {
-            ContentRouter.resolveRubric(routeDecision, allRubrics, ports.activeRubric(), automation.autoSelectRubric)
+            when {
+                automation.autoSelectRubric && enabledRubrics.size == 1 -> enabledRubrics.first()
+                else -> ContentRouter.resolveRubric(routeDecision, enabledRubrics, ports.activeRubric(), automation.autoSelectRubric)
+            }
         } else null
 
         val (verifyBlock, evidences) = runFactCheckIfNeeded(
@@ -359,7 +372,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                     currentTitle = resolvedTitle,
                     allowTitleBackfill = allowTitleBackfill,
                     elapsedMs = (ports.nowMs() - startedAt).coerceAtLeast(0L),
-                    usage = totalUsage
+                    usage = totalUsage,
+                    mediaPaths = mediaPaths
                 )
             } catch (e: LlmError) {
                 if (e.kind == LlmErrorKind.CANCELLED) return cancelledResult(itemId, effectiveSkill)
@@ -448,20 +462,24 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         val searchCfg = ports.searchConfig()
         val allSkills = ports.loadSkills()
         val allRubrics = ports.loadRubrics()
+        val enabledSkills = allSkills.filter { it.enabled }.ifEmpty { allSkills }
+        val enabledRubrics = allRubrics.filter { it.enabled }.ifEmpty { allRubrics }
         val preset = ports.currentPreset()
         val cleanSeed = if (fallbackRawText.isNotBlank()) ContentCleaner.clean(fallbackRawText, appName).cleanText else ""
 
         var totalUsage = LlmUsage()
+        val needSkillRoute = explicitSkillId.isNullOrBlank() && automation.autoSelectSkill && enabledSkills.size > 1
+        val needRubricRoute = explicitSkillId.isNullOrBlank() && scoringState.enabled && automation.autoSelectRubric && enabledRubrics.size > 1
         val shouldRoute = explicitSkillId.isNullOrBlank() &&
-            (automation.autoSelectSkill || (scoringState.enabled && automation.autoSelectRubric) || automation.autoFactCheck || searchCfg.autoFactCheck)
+            (needSkillRoute || needRubricRoute || automation.autoFactCheck || searchCfg.autoFactCheck)
         val routeDecision: RouteDecision? = if (shouldRoute) {
             if (cleanSeed.length >= 25 && preset != null && preset.isReady) {
                 try {
                     val (dec, rUsage) = classifyContent(
                         preset = preset,
-                        allSkills = allSkills,
-                        allRubrics = allRubrics,
-                        includeRubrics = scoringState.enabled && automation.autoSelectRubric,
+                        candidateSkills = enabledSkills,
+                        candidateRubrics = enabledRubrics,
+                        includeRubrics = scoringState.enabled && automation.autoSelectRubric && enabledRubrics.size > 1,
                         appName = appName,
                         title = title,
                         cleanText = cleanSeed,
@@ -479,11 +497,17 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         } else null
 
         val effectiveSkill = if (explicitSkillId.isNullOrBlank()) {
-            ContentRouter.resolveSkill(routeDecision, allSkills, skill, automation.autoSelectSkill) ?: skill
+            when {
+                automation.autoSelectSkill && enabledSkills.size == 1 -> enabledSkills.first()
+                else -> ContentRouter.resolveSkill(routeDecision, enabledSkills, skill, automation.autoSelectSkill) ?: skill
+            }
         } else skill
 
         val rubric = if (scoringState.enabled && effectiveSkill.allowScoring) {
-            ContentRouter.resolveRubric(routeDecision, allRubrics, ports.activeRubric(), automation.autoSelectRubric)
+            when {
+                automation.autoSelectRubric && enabledRubrics.size == 1 -> enabledRubrics.first()
+                else -> ContentRouter.resolveRubric(routeDecision, enabledRubrics, ports.activeRubric(), automation.autoSelectRubric)
+            }
         } else null
 
         val (verifyBlock, evidences) = runFactCheckIfNeeded(
@@ -536,15 +560,16 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
             val fromVision = ContentCleaner.clean(parsedCard.optString("extractedText"), appName).cleanText
             parsedCard.remove("extractedText")
             val cleanFallback = cleanSeed
-            val cleanFinal = when {
-                fromVision.isBlank() -> cleanFallback
-                cleanFallback.length >= 60 && fromVision.length < cleanFallback.length / 2 -> cleanFallback
-                else -> fromVision
+            val cleanFinal = ContentCleaner.mergeBodyAndOcr(cleanFallback, fromVision, appName)
+            val rawFinal = when {
+                fallbackRawText.isBlank() -> fromVision
+                fromVision.isBlank() -> fallbackRawText
+                else -> ContentCleaner.mergeBodyAndOcr(fallbackRawText, fromVision, appName)
             }
-            val rawFinal = fallbackRawText.ifBlank { fromVision }
             val titleWasInferred = title.isBlank()
             val finalTitle = title.ifBlank {
                 parsedCard.optString("title").trim().take(50)
+                    .ifBlank { ContentCleaner.pickBestTitle(emptyList(), cleanFinal, appName) }
                     .ifBlank { inferTitle(cleanFinal) }
                     .ifBlank { "图片内容" }
             }
@@ -581,7 +606,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
                 currentTitle = finalTitle,
                 allowTitleBackfill = allowTitleBackfill,
                 elapsedMs = (ports.nowMs() - startedAt).coerceAtLeast(0L),
-                usage = totalUsage
+                usage = totalUsage,
+                mediaPaths = mediaPaths
             )
         } catch (e: Exception) {
             ports.log("看图后处理异常：${e.message}")
@@ -646,8 +672,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
 
     private fun classifyContent(
         preset: ModelPreset,
-        allSkills: List<Skill>,
-        allRubrics: List<ScoringRubric>,
+        candidateSkills: List<Skill>,
+        candidateRubrics: List<ScoringRubric>,
         includeRubrics: Boolean,
         appName: String,
         title: String,
@@ -656,7 +682,7 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
     ): Pair<RouteDecision, LlmUsage> {
         return try {
             cancelToken?.checkCancelled()
-            val sys = ContentRouter.buildDynamicClassifierSystemPrompt(allSkills, allRubrics, includeRubrics)
+            val sys = ContentRouter.buildDynamicClassifierSystemPrompt(candidateSkills, candidateRubrics, includeRubrics)
             val raw = ports.chat(
                 baseUrl = preset.baseUrl,
                 apiKey = preset.apiKey,
@@ -692,7 +718,8 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         currentTitle: String = "",
         allowTitleBackfill: Boolean = false,
         elapsedMs: Long = 0L,
-        usage: LlmUsage = LlmUsage()
+        usage: LlmUsage = LlmUsage(),
+        mediaPaths: List<String> = emptyList()
     ): AnalyzeResult {
         val aiTitle = card.optString("title").trim().take(50)
         if (aiTitle.length >= 4 && (allowTitleBackfill || currentTitle.isBlank() || currentTitle == "图片内容")) {
@@ -758,7 +785,11 @@ class AnalysisPipeline(private val ports: PipelinePorts) {
         )
 
         if (isNewItem && eval != null && eval.tierTone == TierTone.EXCELLENT) {
+            runCatching { ports.markFavorite(itemId) }
             ports.onExcellentSaved(itemId)
+        }
+        if (mediaPaths.isNotEmpty() && ports.autoCleanImagesAfterAnalyze()) {
+            runCatching { ports.onImagesAnalyzedClean(itemId, mediaPaths) }
         }
 
         return AnalyzeResult(

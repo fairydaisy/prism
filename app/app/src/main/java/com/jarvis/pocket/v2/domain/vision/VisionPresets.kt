@@ -19,6 +19,9 @@ object VisionPresets {
     const val ZHIPU_VISION_BASE = "https://open.bigmodel.cn/api/paas/v4"
     const val ZHIPU_VISION_MODEL = "glm-4v-flash"
 
+    const val QWEN_VISION_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    const val QWEN_VISION_MODEL = "qwen-vl-plus"
+
     const val SILICONFLOW_VISION_BASE = "https://api.siliconflow.cn/v1"
     const val SILICONFLOW_VISION_MODEL = "Qwen/Qwen2.5-VL-72B-Instruct"
 
@@ -37,6 +40,14 @@ object VisionPresets {
             subtitle = "glm-4v-flash · 需填智谱免费 Key",
             defaultBaseUrl = ZHIPU_VISION_BASE,
             defaultModel = ZHIPU_VISION_MODEL,
+            requiresSeparateKey = true
+        ),
+        VisionPresetTemplate(
+            kind = VisionProviderKind.QWEN_VL,
+            title = "通义千问视觉",
+            subtitle = "qwen-vl-plus · 国内直连",
+            defaultBaseUrl = QWEN_VISION_BASE,
+            defaultModel = QWEN_VISION_MODEL,
             requiresSeparateKey = true
         ),
         VisionPresetTemplate(
@@ -59,6 +70,7 @@ object VisionPresets {
 
     fun defaultModelPresets(): List<ModelPreset> = listOf(
         ModelPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "", "deepseek-chat"),
+        ModelPreset("zhipu", "智谱 GLM-4-Flash (免费)", "https://open.bigmodel.cn/api/paas/v4", "", "glm-4-flash"),
         ModelPreset("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "", "deepseek-ai/DeepSeek-V3"),
         ModelPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "", "openai/gpt-4o-mini"),
         ModelPreset("moonshot", "Kimi", "https://api.moonshot.cn/v1", "", "moonshot-v1-8k"),
@@ -77,6 +89,7 @@ object VisionPresets {
         return when (cfg.kind) {
             VisionProviderKind.OCR_ONLY -> null
             VisionProviderKind.ZHIPU_FREE,
+            VisionProviderKind.QWEN_VL,
             VisionProviderKind.SILICONFLOW,
             VisionProviderKind.CUSTOM -> {
                 val t = templates().firstOrNull { it.kind == cfg.kind }

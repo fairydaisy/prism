@@ -168,28 +168,36 @@ object ContentRouter {
 
     fun resolveSkill(
         decision: RouteDecision?,
-        allSkills: List<Skill>,
+        candidateSkills: List<Skill>,
         fallbackSkill: Skill?,
         autoSelectSkill: Boolean
     ): Skill? {
         if (!autoSelectSkill || decision == null) return fallbackSkill
+        if (candidateSkills.isEmpty()) return fallbackSkill
+        if (candidateSkills.size == 1) return candidateSkills.first()
         if (decision.selectedSkillId.isNotBlank()) {
-            allSkills.firstOrNull { it.id == decision.selectedSkillId }?.let { return it }
+            candidateSkills.firstOrNull { it.id == decision.selectedSkillId }?.let { return it }
         }
-        return allSkills.firstOrNull { it.id == decision.category.defaultSkillId } ?: fallbackSkill
+        return candidateSkills.firstOrNull { it.id == decision.category.defaultSkillId }
+            ?: candidateSkills.firstOrNull { it.id == fallbackSkill?.id }
+            ?: candidateSkills.first()
     }
 
     fun resolveRubric(
         decision: RouteDecision?,
-        allRubrics: List<ScoringRubric>,
+        candidateRubrics: List<ScoringRubric>,
         fallbackRubric: ScoringRubric?,
         autoSelectRubric: Boolean
     ): ScoringRubric? {
         if (!autoSelectRubric || decision == null) return fallbackRubric
+        if (candidateRubrics.isEmpty()) return fallbackRubric
+        if (candidateRubrics.size == 1) return candidateRubrics.first()
         if (decision.selectedRubricId.isNotBlank()) {
-            allRubrics.firstOrNull { it.id == decision.selectedRubricId }?.let { return it }
+            candidateRubrics.firstOrNull { it.id == decision.selectedRubricId }?.let { return it }
         }
-        return allRubrics.firstOrNull { it.id == decision.category.defaultRubricId } ?: fallbackRubric
+        return candidateRubrics.firstOrNull { it.id == decision.category.defaultRubricId }
+            ?: candidateRubrics.firstOrNull { it.id == fallbackRubric?.id }
+            ?: candidateRubrics.first()
     }
 
     private val PROMO_RE = Regex("(带货|种草|测评|安利|下单|领券|优惠|促销|直播间|闭眼入|必买|回购|好物|平替|报课|训练营|私信我|转化|开团|卖课)")

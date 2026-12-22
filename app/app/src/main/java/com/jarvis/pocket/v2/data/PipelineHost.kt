@@ -27,6 +27,7 @@ import com.jarvis.pocket.v2.net.LinkFetcher
 import com.jarvis.pocket.v2.net.LlmClient
 import com.jarvis.pocket.v2.net.WebSearchClient
 import com.jarvis.pocket.v2.util.Logx
+import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.NoteSyncClient
 import com.jarvis.pocket.v2.util.OcrEngine
 import org.json.JSONArray
@@ -40,13 +41,13 @@ object PipelineHost {
         return AnalysisPipeline(object : PipelinePorts {
             override fun loadSkills(): List<Skill> = SkillStore.all(appCtx)
             override fun activeSkillId(): String = SettingsStore.activeSkillId(appCtx)
-            override fun currentPreset(): ModelPreset = SettingsStore.currentPreset(appCtx)
+            override fun currentPreset(): ModelPreset = SettingsStore.effectivePreset(appCtx)
             override fun effectiveVision(): EffectiveVisionEndpoint? = SettingsStore.effectiveVision(appCtx)
             override fun scoringPluginState(): ScoringPluginState = RubricStore.pluginState(appCtx)
             override fun activeRubric(): ScoringRubric = RubricStore.activeRubric(appCtx)
             override fun loadRubrics(): List<ScoringRubric> = RubricStore.all(appCtx)
             override fun automationConfig(): AutomationConfig = SettingsStore.automation(appCtx)
-            override fun searchConfig(): SearchConfig = SettingsStore.searchConfig(appCtx)
+            override fun searchConfig(): SearchConfig = SettingsStore.effectiveSearchConfig(appCtx)
             override fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> =
                 WebSearchClient.search(query, config)
             override fun ocrImages(mediaPaths: List<String>): String = OcrEngine.recognizeBatch(appCtx, mediaPaths)
@@ -55,7 +56,7 @@ object PipelineHost {
                     url,
                     SettingsStore.parseEndpoint(appCtx),
                     SettingsStore.cookieFor(appCtx, url),
-                    videoConfig = SettingsStore.videoConfig(appCtx)
+                    videoConfig = SettingsStore.effectiveVideoConfig(appCtx)
                 )
 
             override fun recentCandidates(sinceMs: Long): List<DedupeCandidate> = db.recentDedupeCandidates(sinceMs)
@@ -121,6 +122,12 @@ object PipelineHost {
             ): String = LlmClient.chatVision(baseUrl, apiKey, model, system, user, mediaPaths, maxTokens, temperature, cancelToken)
 
             override fun onExcellentSaved(itemId: Long) = NoteSyncClient.pushQuietly(appCtx, itemId)
+            override fun markFavorite(itemId: Long) = db.setFav(itemId, true)
+            override fun autoCleanImagesAfterAnalyze(): Boolean = SettingsStore.isAutoCleanImages(appCtx)
+            override fun onImagesAnalyzedClean(itemId: Long, mediaPaths: List<String>) {
+                MediaFiles.deletePaths(appCtx, mediaPaths)
+                db.clearMediaPaths(itemId)
+            }
             override fun consumeLastUsage(): LlmUsage? = LlmClient.consumeLastUsage()
             override fun log(msg: String) = Logx.i(msg)
         })
@@ -215,10 +222,27 @@ object PipelineHost {
             if (b.activeSkillId.isNotBlank()) SkillStore.activate(ctx, b.activeSkillId)
             summary.add("技能 ${b.skills.size} 个")
         }
+        b.enabledSkillIds?.let { ids ->
+            val valid = ids.filter { id -> SkillStore.all(ctx).any { it.id == id } }.toSet()
+            if (valid.isNotEmpty()) SettingsStore.setEnabledSkillIds(ctx, valid)
+        }
         if (b.rubrics.isNotEmpty()) {
             for (r in b.rubrics) RubricStore.save(ctx, r)
             summary.add("评分方案 ${b.rubrics.size} 套")
         }
+        b.enabledRubricIds?.let { ids ->
+            val valid = ids.filter { id -> RubricStore.all(ctx).any { it.id == id } }.toSet()
+            if (valid.isNotEmpty()) SettingsStore.setEnabledRubricIds(ctx, valid)
+        }
+        b.unifiedProvider?.let { u ->
+            val existing = SettingsStore.unifiedProvider(ctx)
+            val merged = if (u.apiKey.isBlank() && u.kind == existing.kind && existing.apiKey.isNotBlank()) {
+                u.copy(apiKey = existing.apiKey)
+            } else u
+            SettingsStore.saveUnifiedProvider(ctx, merged)
+            summary.add("统一模型 (${merged.kind.label})")
+        }
+        b.autoCleanImages?.let { SettingsStore.setAutoCleanImages(ctx, it) }
         b.scoringPluginEnabled?.let { RubricStore.setPluginEnabled(ctx, it) }
         if (b.activeRubricId.isNotBlank()) RubricStore.setActiveRubric(ctx, b.activeRubricId)
         return Result.success(summary.joinToString(" · ").ifBlank { "配置已导入" })
@@ -310,24 +334,42 @@ object PipelineHost {
                 .put("autoHigh", ns.autoHigh)
         )
 
+        val allSkills = SkillStore.all(ctx)
         val skillsArr = JSONArray()
-        for (s in SkillStore.all(ctx)) {
+        for (s in allSkills) {
             skillsArr.put(JSONObject().put("id", s.id).put("text", SkillText.toText(s)))
         }
         root.put("skills", skillsArr)
-        root.put("skillPrefs", JSONObject().put("default", SettingsStore.activeSkillId(ctx)))
+        val enabledSkillIds = SettingsStore.enabledSkillIds(ctx, allSkills.map { it.id })
+        root.put(
+            "skillPrefs", JSONObject()
+                .put("default", SettingsStore.activeSkillId(ctx))
+                .put("enabledIds", JSONArray(enabledSkillIds.toList()))
+        )
 
         val scoringSt = RubricStore.pluginState(ctx)
+        val allRubrics = RubricStore.all(ctx)
+        val enabledRubricIds = SettingsStore.enabledRubricIds(ctx, allRubrics.map { it.id })
         root.put(
             "scoringPlugin", JSONObject()
                 .put("enabled", scoringSt.enabled)
                 .put("activeRubricId", scoringSt.activeRubricId)
+                .put("enabledIds", JSONArray(enabledRubricIds.toList()))
         )
         val rubricsArr = JSONArray()
-        for (r in RubricStore.all(ctx)) {
+        for (r in allRubrics) {
             rubricsArr.put(RubricJson.toJson(r))
         }
         root.put("rubrics", rubricsArr)
+        val unified = SettingsStore.unifiedProvider(ctx)
+        root.put(
+            "unifiedProvider", JSONObject()
+                .put("kind", unified.kind.name)
+                .put("apiKey", if (includeSecrets) unified.apiKey else "")
+                .put("textModel", unified.textModel)
+                .put("visionModel", unified.visionModel)
+        )
+        root.put("autoCleanImages", SettingsStore.isAutoCleanImages(ctx))
         root.put("orbStyle", SettingsStore.orbAppearance(ctx).name)
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)
