@@ -223,14 +223,16 @@ class ReadAccessibilityService : AccessibilityService() {
             val dm = s.resources.displayMetrics
             val sw = dm.widthPixels.toFloat()
             val sh = dm.heightPixels.toFloat()
-            val maxPages = 10
+            val maxPages = 14
 
-            val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|广告)")
-            val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "赞同了该回答")
+            val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|推荐阅读|广告\\s*$|知乎广告)")
+            val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "禁止转载")
 
             val (firstHeaders, firstBody) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
+            val mergedHeaders = ArrayList<String>(firstHeaders)
             val collectedLines = ArrayList<String>()
             val seenNorm = HashSet<String>()
+            var totalChars = 0
             var staleCount = 0
 
             fun appendScreen(rawBody: String): Pair<Int, Boolean> {
@@ -243,7 +245,7 @@ class ReadAccessibilityService : AccessibilityService() {
                         shouldStop = true
                         break
                     }
-                    if (endMarkers.any { line.contains(it) }) {
+                    if (totalChars >= 100 && endMarkers.any { line.contains(it) }) {
                         shouldStop = true
                         continue
                     }
@@ -251,6 +253,7 @@ class ReadAccessibilityService : AccessibilityService() {
                     if (norm.length >= 2 && seenNorm.add(norm)) {
                         collectedLines.add(line)
                         addedChars += norm.length
+                        totalChars += norm.length
                     }
                 }
                 return addedChars to shouldStop
@@ -260,11 +263,15 @@ class ReadAccessibilityService : AccessibilityService() {
             var (_, hitEnd) = appendScreen(firstBody)
             var step = 1
             while (!hitEnd && step < maxPages && stopBurst?.get() != true) {
-                if (!s.performSwipe(sw * 0.50f, sh * 0.78f, sw * 0.50f, sh * 0.24f, 340L)) break
-                if (!interruptibleSleep(520L, stopBurst)) break
+                // 平滑慢拖约 44% 屏高，避免触发惯性飞滑跳过中间段落
+                if (!s.performSwipe(sw * 0.50f, sh * 0.74f, sw * 0.50f, sh * 0.30f, 580L)) break
+                if (!interruptibleSleep(420L, stopBurst)) break
                 step++
                 onProgress?.invoke(step, maxPages)
-                val nextBody = runCatching { s.readScreenTree().second }.getOrDefault("")
+                val (nextHeaders, nextBody) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
+                if (step == 2) {
+                    nextHeaders.forEach { if (it !in mergedHeaders) mergedHeaders.add(it) }
+                }
                 val (added, endFlag) = appendScreen(nextBody)
                 if (endFlag) {
                     hitEnd = true
@@ -280,7 +287,26 @@ class ReadAccessibilityService : AccessibilityService() {
 
             val mergedRaw = collectedLines.joinToString("\n")
             val cleaned = ContentCleaner.clean(mergedRaw, appHint).cleanText
-            val bestTitle = ContentCleaner.pickBestTitle(firstHeaders, cleaned, appHint)
+            if (cleaned.length < 40) {
+                // 纯图回答或 WebView 节点极少时自动降级拍 1 张当前屏 OCR / 视觉
+                val ctx = s.applicationContext
+                val bmp = ScreenCapture.grab(s, force = true)
+                if (bmp != null) {
+                    val file = try {
+                        ScreenCapture.saveJpeg(ctx, bmp)
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                    if (file != null) {
+                        val ocr = OcrEngine.recognizeSingle(ctx, file)
+                        val cleanedOcr = ContentCleaner.clean(ocr, appHint).cleanText
+                        val merged = ContentCleaner.mergeBodyAndOcr(cleaned, cleanedOcr, appHint)
+                        val title = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)
+                        return CapturedPage(title, merged, listOf(file.absolutePath))
+                    }
+                }
+            }
+            val bestTitle = ContentCleaner.pickBestTitle(mergedHeaders, cleaned, appHint)
             return CapturedPage(bestTitle, cleaned, emptyList())
         }
 

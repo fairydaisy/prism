@@ -8,8 +8,8 @@
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M54,29 L31,70 L57,70 Z" />
-    <!-- Right cool slate shadow facet -->
+    <!-- Right translucent frosted white facet -->
     <path
-        android:fillColor="#FF6B7280"
+        android:fillColor="#B3FFFFFF"
         android:pathData="M54,29 L77,70 L57,70 Z" />
 </vector>

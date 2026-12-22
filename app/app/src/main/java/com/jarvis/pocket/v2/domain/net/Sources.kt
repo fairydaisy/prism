@@ -23,9 +23,12 @@ object Sources {
         "B站" to "B站"
     )
 
-    private val URL_RE = Regex("https?://[^\\s\"'<>）】]+")
+    private val URL_RE = Regex("https?://[A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+")
 
-    fun extractFirstUrl(text: String): String = URL_RE.find(text)?.value.orEmpty()
+    fun extractFirstUrl(text: String): String =
+        URL_RE.find(text)?.value
+            ?.trimEnd(',', '.', ';', ':', ')', ']', '\'', '"', '!')
+            .orEmpty()
 
     fun of(text: String, url: String = ""): String {
         val candidate = url.ifBlank { extractFirstUrl(text) }
