@@ -26,6 +26,7 @@ import com.jarvis.pocket.v2.domain.verify.SearchEvidence
 import com.jarvis.pocket.v2.net.LinkFetcher
 import com.jarvis.pocket.v2.net.LlmClient
 import com.jarvis.pocket.v2.net.WebSearchClient
+import com.jarvis.pocket.v2.net.WebViewFetcher
 import com.jarvis.pocket.v2.util.Logx
 import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.NoteSyncClient
@@ -51,13 +52,23 @@ object PipelineHost {
             override fun searchWeb(query: String, config: SearchConfig): List<SearchEvidence> =
                 WebSearchClient.search(query, config)
             override fun ocrImages(mediaPaths: List<String>): String = OcrEngine.recognizeBatch(appCtx, mediaPaths)
-            override fun resolveLink(url: String): ParsedPage =
-                LinkFetcher.parse(
+            override fun resolveLink(url: String): ParsedPage {
+                val cookie = SettingsStore.cookieFor(appCtx, url)
+                val parsed = LinkFetcher.parse(
                     url,
                     SettingsStore.parseEndpoint(appCtx),
-                    SettingsStore.cookieFor(appCtx, url),
+                    cookie,
                     videoConfig = SettingsStore.effectiveVideoConfig(appCtx)
                 )
+                if (!parsed.ok && url.contains("zhihu.com", ignoreCase = true)) {
+                    Logx.i("Zhihu HTTP fetch failed (${parsed.reason}), trying WebView fallback")
+                    WebViewFetcher.fetchZhihuPage(appCtx, url, cookie)?.let { wvPage ->
+                        if (wvPage.ok) return wvPage
+                        if (wvPage.reason.isNotBlank()) return wvPage
+                    }
+                }
+                return parsed
+            }
 
             override fun recentCandidates(sinceMs: Long): List<DedupeCandidate> = db.recentDedupeCandidates(sinceMs)
             override fun findItem(itemId: Long): ArchiveItem? = db.findItem(itemId)

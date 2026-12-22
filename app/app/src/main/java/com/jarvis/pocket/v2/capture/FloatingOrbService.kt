@@ -94,7 +94,7 @@ class FloatingOrbService : Service() {
     private var root: LinearLayout? = null
     private var orbFrame: FrameLayout? = null
     private var orbRing: OrbProgressRing? = null
-    private var orbCore: View? = null
+    private var orbCore: HollowOrbView? = null
     private var fishImg: ImageView? = null
     private var bubble: TextView? = null
     private var menuBox: LinearLayout? = null
@@ -193,15 +193,12 @@ class FloatingOrbService : Service() {
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
         }
         val ringView = OrbProgressRing(this).apply { visibility = View.GONE }
-        val core = View(this).apply {
-            background = orbDrawable(Color.parseColor("#CC1A2033"), Color.parseColor("#7C8BFF"))
-            elevation = dp(5).toFloat()
-        }
+        val core = HollowOrbView(this)
         val fish = ImageView(this).apply {
             setImageBitmap(loadAsset("pet/base.png"))
             visibility = View.GONE
         }
-        frame.addView(core, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        frame.addView(core, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
         frame.addView(fish, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         frame.addView(ringView, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         container.addView(frame)
@@ -412,12 +409,12 @@ class FloatingOrbService : Service() {
         val accent = when (tone) {
             TierTone.EXCELLENT -> Color.parseColor("#22C55E")
             TierTone.GOOD -> Color.parseColor("#60A5FA")
-            TierTone.NEUTRAL -> Color.parseColor("#7C8BFF")
+            TierTone.NEUTRAL -> Color.parseColor("#4F5BD5")
             TierTone.LOW -> Color.parseColor("#F87171")
         }
-        orbCore?.background = orbDrawable(Color.parseColor("#CC1A2033"), accent)
+        orbCore?.setRingColor(accent)
         handler.postDelayed({
-            orbCore?.background = orbDrawable(Color.parseColor("#CC1A2033"), Color.parseColor("#7C8BFF"))
+            orbCore?.setRingColor(Color.parseColor("#FF4F5BD5"))
         }, 3500)
     }
 
@@ -549,11 +546,61 @@ class FloatingOrbService : Service() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }
 
+class HollowOrbView(ctx: Context) : View(ctx) {
+    private val density = ctx.resources.displayMetrics.density
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#124F5BD5")
+    }
+    private val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+        color = Color.parseColor("#40000000")
+    }
+    private val outerWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.0f * density
+        color = Color.parseColor("#CCFFFFFF")
+    }
+    private val mainRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3.4f * density
+        color = Color.parseColor("#FF4F5BD5")
+    }
+    private val innerWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.0f * density
+        color = Color.parseColor("#D9FFFFFF")
+    }
+
+    fun setRingColor(color: Int) {
+        mainRingPaint.color = color
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxR = minOf(cx, cy) - density * 1.2f
+        if (maxR <= 0f) return
+        val mainR = maxR - 2.6f * density
+        // 中心近乎全透明，仅保留极淡玻璃微染，透过圆心可清晰阅读文字
+        canvas.drawCircle(cx, cy, mainR - 1.7f * density, fillPaint)
+        // 外圈微影 + 亮白细边，确保在白底/暗底/花图上都有清晰边界
+        canvas.drawCircle(cx, cy, maxR, outerShadowPaint)
+        canvas.drawCircle(cx, cy, maxR - 0.9f * density, outerWhitePaint)
+        // 鲜明蓝紫主环（可随评分结果切绿/蓝/红反馈色）
+        canvas.drawCircle(cx, cy, mainR, mainRingPaint)
+        // 内圈高光细边
+        canvas.drawCircle(cx, cy, mainR - 2.0f * density, innerWhitePaint)
+    }
+}
+
 class OrbProgressRing(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#7C8BFF")
+        color = Color.parseColor("#FF4F5BD5")
     }
     private val rect = RectF()
     private var angle = 0f
@@ -581,7 +628,7 @@ class OrbProgressRing(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val stroke = resources.displayMetrics.density * 2.5f
+        val stroke = resources.displayMetrics.density * 2.8f
         paint.strokeWidth = stroke
         val pad = stroke / 2f + resources.displayMetrics.density
         rect.set(pad, pad, width - pad, height - pad)

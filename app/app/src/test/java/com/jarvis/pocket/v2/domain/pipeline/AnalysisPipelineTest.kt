@@ -413,4 +413,31 @@ class AnalysisPipelineTest {
         assertEquals(1, ports.cleanedMediaCalls.size)
         assertEquals(listOf("/tmp/xhs_1.jpg"), ports.cleanedMediaCalls.first().second)
     }
+
+    @Test
+    fun zhihuShareSnippetOverFortyCharsStillResolvesFullLink() {
+        var resolvedUrl = ""
+        val fullZhihuBody = "这是通过知乎链接抓取得到的完整回答全文，包含充分的实验证据、逻辑拆解与实际案例，明显比分享文案那两行摘要丰富得多，用来验证超过四十字的知乎分享文案仍会触发链接抓取。".repeat(2)
+        val ports = object : FakePorts(
+            chatResponse = """{"title":"完整问题标题","oneLine":"已基于全文分析","scores":{"I":82,"L":80,"U":78,"E":80},"flags":[],"sections":{"核心":"全文清晰"}}"""
+        ) {
+            override fun resolveLink(url: String): ParsedPage {
+                resolvedUrl = url
+                return ParsedPage(
+                    title = "完整问题标题",
+                    text = fullZhihuBody,
+                    site = "zhihu.com",
+                    ok = true,
+                    reason = "",
+                    finalUrl = url,
+                    author = "答主"
+                )
+            }
+        }
+        val shareText = "为什么很多人的深度学习笔记最终都会吃灰？ - 知乎答主的回答：核心问题在于收藏制造了虚假的掌握感，如果没有二次压缩与调用场景，再长的笔记也只是数字囤积。 https://www.zhihu.com/question/123/answer/456?utm_psn=999（分享自知乎网）"
+        val res = AnalysisPipeline(ports).analyze("知乎", "", "", shareText, "share")
+        assertEquals("https://www.zhihu.com/question/123/answer/456?utm_psn=999", resolvedUrl)
+        val saved = ports.findItem(res.itemId)!!
+        assertTrue(saved.cleanText.contains("通过知乎链接抓取得到的完整回答全文"))
+    }
 }

@@ -155,6 +155,13 @@ class SiteAndGuardTest {
     }
 
     @Test
+    fun sourcesExtractFirstUrlStopsBeforeChineseShareSuffix() {
+        val shareText = "如何看待xxx？ - 知乎 https://www.zhihu.com/question/123/answer/456?utm_psn=999（分享自知乎网）"
+        val extracted = Sources.extractFirstUrl(shareText)
+        org.junit.Assert.assertEquals("https://www.zhihu.com/question/123/answer/456?utm_psn=999", extracted)
+    }
+
+    @Test
     fun urlGuardAllowsHttpsAndLanOllamaButBlocksPublicHttp() {
         assertNull(UrlGuard.validateCredentialUrl("https://api.deepseek.com/v1"))
         assertNull(UrlGuard.validateCredentialUrl("http://192.168.1.8:11434/v1"))
