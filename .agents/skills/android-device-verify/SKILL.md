@@ -68,3 +68,19 @@ description: >-
    ```
    Verify zero `AndroidRuntime:E` entries for `com.jarvis.pocket.v2`.
 5. When diagnosing non-sensitive persisted preferences (e.g. `read_whitelist_json`), inspect only the single key via `& $adb shell "run-as com.jarvis.pocket.v2 grep <key> shared_prefs/jarvis_v2_prefs.xml"`; never dump the full prefs XML containing sealed API keys or cookies.
+
+## 5. Android CLI Wireless Delta Install & Inspection (Optional Fast Path)
+When the phone is connected over Wi-Fi debugging (`<ip>:5555`) and `android-cli.exe` is available at `$env:USERPROFILE\.android\bin\android-cli.exe`:
+- Always pass `--sdk="$root\toolchain\android-sdk"` and `--device='<serial>'` (with `BypassSandbox: true` and workspace `TEMP`/`TMP`).
+- Prefer delta install (typically sends ~2 MB patch instead of ~75 MB full APK):
+  ```powershell
+  $cli = "$env:USERPROFILE\.android\bin\android-cli.exe"
+  & $cli --sdk="$root\toolchain\android-sdk" install --device='<ip:5555>' --apks="$root\dist\jarvis-pocket-<versionName>-arm64-debug.apk"
+  ```
+  - On vivo OriginOS, if it fails with `INSTALL_FAILED_ABORTED: User rejected permissions`, ask the user to unlock the screen and tap Continue Install before retrying.
+- Capture layout and direct PNG screenshots cleanly without `/sdcard/` staging:
+  ```powershell
+  & $cli --sdk="$root\toolchain\android-sdk" screen capture --device='<ip:5555>' -o '<Artifact Directory>\cap.png'
+  & $cli --sdk="$root\toolchain\android-sdk" layout --device='<ip:5555>' --flat -o "$root\tmp\layout.json"
+  ```
+- Inspect every captured PNG with `read_file`; if screenshots show the user is actively interacting with the app, stop sending `input tap`/`swipe` events so you do not fight their touch input.
