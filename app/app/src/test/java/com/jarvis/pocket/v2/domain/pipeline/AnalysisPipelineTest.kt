@@ -82,6 +82,11 @@ class AnalysisPipelineTest {
         }
         override fun findItem(itemId: Long) = items[itemId]
         override fun latestCard(itemId: Long) = latestCards[itemId]
+        val analysisCards = HashMap<Long, JSONObject>()
+        override fun findAnalysisCard(analysisId: Long): JSONObject? = analysisCards[analysisId]
+        override fun updateAnalysisCard(analysisId: Long, cardJson: String) {
+            analysisCards[analysisId] = JSONObject(cardJson)
+        }
         override fun saveItem(
             appName: String, title: String, url: String, canonicalUrl: String,
             cleanText: String, rawText: String, contentHash: String, source: String,
@@ -440,5 +445,27 @@ class AnalysisPipelineTest {
         assertEquals("https://www.zhihu.com/question/123/answer/456?utm_psn=999", resolvedUrl)
         val saved = ports.findItem(res.itemId)!!
         assertTrue(saved.cleanText.contains("通过知乎链接抓取得到的完整回答全文"))
+    }
+
+    @Test
+    fun expandDeepAnalysisGeneratesOnceAndCachesLocally() {
+        val ports = FakePorts(
+            chatResponse = """{"deepSections":{"真实卖点与隐性成本":"卖的是免安装洗碗机，后续耗材另算。","冷静期自检清单":"先确认台面尺寸与水箱频率。"},"deepQuestions":["实际耗电量如何？","静音表现怎样？"]}"""
+        )
+        val body = "这是一篇关于桌面免安装洗碗机的深度评测与使用反馈，包含参数、耗材成本与真实缺点说明，适合做完整分析。".repeat(2)
+        val id = ports.saveItem("小红书", "洗碗机测评", "", "", body, body, DedupeEngine.fingerprint(body), "a11y", emptyList(), "")
+        ports.analysisCards[10L] = JSONObject().put("oneLine", "精简结论")
+
+        val pipe = AnalysisPipeline(ports)
+        val first = pipe.expandDeepAnalysis(id, 10L, "promo_guard")
+        assertTrue(first.isSuccess)
+        assertEquals(1, ports.chatCalls)
+        assertTrue(first.getOrThrow().optJSONObject("deepSections")!!.has("真实卖点与隐性成本"))
+        assertEquals(2, first.getOrThrow().optJSONArray("deepQuestions")!!.length())
+
+        // 第二次点开应直接命中本地缓存，零网络请求
+        val second = pipe.expandDeepAnalysis(id, 10L, "promo_guard")
+        assertTrue(second.isSuccess)
+        assertEquals(1, ports.chatCalls)
     }
 }

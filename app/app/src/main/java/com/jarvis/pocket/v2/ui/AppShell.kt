@@ -2,8 +2,10 @@ package com.jarvis.pocket.v2.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Settings
@@ -97,38 +99,41 @@ fun AppShell(
                 containerColor = c.canvas,
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = c.card,
-                        tonalElevation = 0.dp
-                    ) {
-                        val colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = c.accent,
-                            selectedTextColor = c.accent,
-                            indicatorColor = c.accentSoft,
-                            unselectedIconColor = c.textMuted,
-                            unselectedTextColor = c.textMuted
-                        )
-                        NavigationBarItem(
-                            selected = tab == 0,
-                            onClick = { tab = 0 },
-                            icon = { Icon(Icons.Rounded.Inbox, null) },
-                            label = { Text("收件箱") },
-                            colors = colors
-                        )
-                        NavigationBarItem(
-                            selected = tab == 1,
-                            onClick = { tab = 1 },
-                            icon = { Icon(Icons.Rounded.Tune, null) },
-                            label = { Text("工作台") },
-                            colors = colors
-                        )
-                        NavigationBarItem(
-                            selected = tab == 2,
-                            onClick = { tab = 2 },
-                            icon = { Icon(Icons.Rounded.Settings, null) },
-                            label = { Text("设置") },
-                            colors = colors
-                        )
+                    Column {
+                        HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+                        NavigationBar(
+                            containerColor = c.canvas,
+                            tonalElevation = 0.dp
+                        ) {
+                            val colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = c.accent,
+                                selectedTextColor = c.accent,
+                                indicatorColor = c.accentSoft,
+                                unselectedIconColor = c.textMuted,
+                                unselectedTextColor = c.textMuted
+                            )
+                            NavigationBarItem(
+                                selected = tab == 0,
+                                onClick = { tab = 0 },
+                                icon = { Icon(Icons.Rounded.Inbox, null) },
+                                label = { Text("收件箱") },
+                                colors = colors
+                            )
+                            NavigationBarItem(
+                                selected = tab == 1,
+                                onClick = { tab = 1 },
+                                icon = { Icon(Icons.Rounded.Tune, null) },
+                                label = { Text("工作台") },
+                                colors = colors
+                            )
+                            NavigationBarItem(
+                                selected = tab == 2,
+                                onClick = { tab = 2 },
+                                icon = { Icon(Icons.Rounded.Settings, null) },
+                                label = { Text("设置") },
+                                colors = colors
+                            )
+                        }
                     }
                 }
             ) { padding ->

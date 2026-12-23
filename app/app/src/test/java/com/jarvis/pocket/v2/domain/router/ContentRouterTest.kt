@@ -143,4 +143,36 @@ class ContentRouterTest {
         assertEquals("custom_finance", ContentRouter.resolveSkill(parsed, allSkills, allSkills.first(), autoSelectSkill = true)?.id)
         assertEquals("custom_invest", ContentRouter.resolveRubric(parsed, allRubrics, allRubrics.first(), autoSelectRubric = true)?.id)
     }
+
+    @Test
+    fun resolveRubricAlignsWithSelectedBuiltInSkillUnlessCustomRubricChosen() {
+        val allRubrics = RubricPresets.all()
+        // 路由器错配了 news_source_verify，但技能已选中 promo_guard -> 应自动对齐 anti_hype
+        val mismatch = RouteDecision(
+            category = ContentCategory.NEWS_CURRENT,
+            reason = "评测含新闻词",
+            usedLlm = true,
+            selectedSkillId = "promo_guard",
+            selectedRubricId = RubricPresets.ID_NEWS_SOURCE_VERIFY
+        )
+        assertEquals(
+            RubricPresets.ID_ANTI_HYPE,
+            ContentRouter.resolveRubric(mismatch, allRubrics, allRubrics.first(), autoSelectRubric = true, selectedSkillId = "promo_guard")?.id
+        )
+
+        // 若路由器明确命中用户自定义评分方案（builtIn = false），仍优先尊重自定义方案
+        val customRubric = RubricPresets.all().first().copy(id = "custom_shop", name = "我的购物标尺", builtIn = false)
+        val withCustom = allRubrics + customRubric
+        val customDecision = RouteDecision(
+            category = ContentCategory.PROMO_PITCH,
+            reason = "定制购物分析",
+            usedLlm = true,
+            selectedSkillId = "promo_guard",
+            selectedRubricId = "custom_shop"
+        )
+        assertEquals(
+            "custom_shop",
+            ContentRouter.resolveRubric(customDecision, withCustom, allRubrics.first(), autoSelectRubric = true, selectedSkillId = "promo_guard")?.id
+        )
+    }
 }

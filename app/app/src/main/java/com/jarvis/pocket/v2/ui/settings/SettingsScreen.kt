@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.SwipeVertical
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -73,6 +74,7 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.ScrollDepthPreset
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
@@ -112,6 +114,7 @@ fun SettingsScreen(
     var showVideoDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showWhitelistDialog by remember { mutableStateOf(false) }
+    var showScrollDepthDialog by remember { mutableStateOf(false) }
     var showOrbStyleDialog by remember { mutableStateOf(false) }
     var showCookieDialog by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
@@ -169,8 +172,8 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Text(
@@ -333,6 +336,13 @@ fun SettingsScreen(
                     title = "自动读屏白名单",
                     value = "$wlEnabledCount/${ReadWhitelistDefaults.RULES.size} 个应用",
                     onClick = { showWhitelistDialog = true }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Rounded.SwipeVertical,
+                    title = "最大滚屏深度",
+                    value = ui.scrollDepth.label,
+                    onClick = { showScrollDepthDialog = true }
                 )
                 HairlineDivider()
                 SettingRow(
@@ -1048,6 +1058,42 @@ fun SettingsScreen(
                     TextButton(onClick = { askExportSecrets = false }) { Text("取消") }
                 }
             }
+        )
+    }
+
+    if (showScrollDepthDialog) {
+        AlertDialog(
+            onDismissRequest = { showScrollDepthDialog = false },
+            title = { Text("最大滚屏深度") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ScrollDepthPreset.entries.forEach { preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    vm.setScrollDepth(preset)
+                                    showScrollDepthDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = ui.scrollDepth == preset,
+                                onClick = {
+                                    vm.setScrollDepth(preset)
+                                    showScrollDepthDialog = false
+                                }
+                            )
+                            Column {
+                                Text(preset.label, style = MaterialTheme.typography.bodyLarge, color = c.textPrimary)
+                                Text(preset.summary, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showScrollDepthDialog = false }) { Text("关闭") } }
         )
     }
 

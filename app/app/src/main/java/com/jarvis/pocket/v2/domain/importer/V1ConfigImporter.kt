@@ -5,6 +5,7 @@ import com.jarvis.pocket.v2.domain.model.ModelPreset
 import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
+import com.jarvis.pocket.v2.domain.model.ScrollDepthPreset
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
@@ -51,7 +52,8 @@ data class ImportedV1Bundle(
     val enabledSkillIds: Set<String>? = null,
     val enabledRubricIds: Set<String>? = null,
     val unifiedProvider: UnifiedProviderConfig? = null,
-    val autoCleanImages: Boolean? = null
+    val autoCleanImages: Boolean? = null,
+    val scrollDepth: ScrollDepthPreset? = null
 )
 
 /**
@@ -265,6 +267,9 @@ object V1ConfigImporter {
             val orbStyle = root.optString("orbStyle").takeIf { it.isNotBlank() }?.let { raw ->
                 runCatching { OrbAppearance.valueOf(raw) }.getOrNull()
             }
+            val scrollDepth = root.optString("scrollDepth").takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { ScrollDepthPreset.valueOf(raw) }.getOrNull()
+            }
 
             Result.success(
                 ImportedV1Bundle(
@@ -290,7 +295,8 @@ object V1ConfigImporter {
                     enabledSkillIds = enabledSkillIds,
                     enabledRubricIds = enabledRubricIds,
                     unifiedProvider = unifiedProvider,
-                    autoCleanImages = autoCleanImages
+                    autoCleanImages = autoCleanImages,
+                    scrollDepth = scrollDepth
                 )
             )
         } catch (e: Exception) {

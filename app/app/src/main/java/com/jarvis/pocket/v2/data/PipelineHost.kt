@@ -74,6 +74,8 @@ object PipelineHost {
             override fun recentCandidates(sinceMs: Long): List<DedupeCandidate> = db.recentDedupeCandidates(sinceMs)
             override fun findItem(itemId: Long): ArchiveItem? = db.findItem(itemId)
             override fun latestCard(itemId: Long): JSONObject? = db.latestCard(itemId)
+            override fun findAnalysisCard(analysisId: Long): JSONObject? = db.findAnalysisCard(analysisId)
+            override fun updateAnalysisCard(analysisId: Long, cardJson: String) = db.updateAnalysisCard(analysisId, cardJson)
             override fun saveItem(
                 appName: String,
                 title: String,
@@ -255,6 +257,7 @@ object PipelineHost {
             summary.add("统一模型 (${merged.kind.label})")
         }
         b.autoCleanImages?.let { SettingsStore.setAutoCleanImages(ctx, it) }
+        b.scrollDepth?.let { SettingsStore.setScrollDepth(ctx, it) }
         b.scoringPluginEnabled?.let { RubricStore.setPluginEnabled(ctx, it) }
         if (b.activeRubricId.isNotBlank()) RubricStore.setActiveRubric(ctx, b.activeRubricId)
         return Result.success(summary.joinToString(" · ").ifBlank { "配置已导入" })
@@ -401,6 +404,7 @@ object PipelineHost {
                 .put("visionModel", unified.visionModel)
         )
         root.put("autoCleanImages", SettingsStore.isAutoCleanImages(ctx))
+        root.put("scrollDepth", SettingsStore.scrollDepth(ctx).name)
         root.put("orbStyle", SettingsStore.orbAppearance(ctx).name)
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)

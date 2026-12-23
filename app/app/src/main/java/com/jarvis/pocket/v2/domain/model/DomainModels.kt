@@ -57,6 +57,18 @@ enum class OrbAppearance(val label: String) {
     FISH_MASCOT("大肥鱼复古皮肤")
 }
 
+enum class ScrollDepthPreset(
+    val label: String,
+    val summary: String,
+    val ecommerceMax: Int,
+    val browserMax: Int,
+    val zhihuMax: Int
+) {
+    COMPACT("精简", "购物 8 · 浏览 10 · 知乎 12 屏", 8, 10, 12),
+    STANDARD("标准", "购物 12 · 浏览 15 · 知乎 18 屏", 12, 15, 18),
+    DEEP("深度", "购物 20 · 浏览 25 · 知乎 28 屏", 20, 25, 28)
+}
+
 enum class NoteSyncMode(val label: String) {
     NONE("未配置"),
     OBSIDIAN("Obsidian"),
@@ -242,17 +254,17 @@ object ReadWhitelistDefaults {
                 "com.duckduckgo.mobile.android"
             )
         ),
-        ReadAppRule("com.taobao.taobao", "淘宝", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.jingdong.app.mall", "京东", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.xunmeng.pinduoduo", "拼多多", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.shizhuang.duapp", "得物", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.iherb", "iHerb", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.taobao.taobao", "淘宝", isImageApp = false, defaultEnabled = false, note = "多屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.jingdong.app.mall", "京东", isImageApp = false, defaultEnabled = false, note = "多屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.xunmeng.pinduoduo", "拼多多", isImageApp = false, defaultEnabled = false, note = "多屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.shizhuang.duapp", "得物", isImageApp = false, defaultEnabled = false, note = "多屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.iherb", "iHerb", isImageApp = false, defaultEnabled = false, note = "多屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
         ReadAppRule(
             pkg = "com.amazon.mShop.android.shopping",
             name = "亚马逊",
             isImageApp = false,
             defaultEnabled = false,
-            note = "5屏图文 · 屏蔽订单支付",
+            note = "多屏图文 · 屏蔽订单支付",
             singleShotImage = true,
             isEcommerce = true,
             aliasPkgs = listOf("cn.amazon.mShop.android")

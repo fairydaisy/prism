@@ -223,7 +223,8 @@ class ReadAccessibilityService : AccessibilityService() {
             endMarkers: List<String>,
             onProgress: ((step: Int, total: Int) -> Unit)?,
             stopBurst: AtomicBoolean?,
-            safetyCheck: (() -> Boolean)? = null
+            safetyCheck: (() -> Boolean)? = null,
+            staleLimit: Int = 2
         ): Pair<List<String>, String> {
             val dm = s.resources.displayMetrics
             val sw = dm.widthPixels.toFloat()
@@ -282,7 +283,7 @@ class ReadAccessibilityService : AccessibilityService() {
                 }
                 if (added < 35) {
                     staleCount++
-                    if (staleCount >= 2) break
+                    if (staleCount >= staleLimit) break
                 } else {
                     staleCount = 0
                 }
@@ -321,12 +322,13 @@ class ReadAccessibilityService : AccessibilityService() {
             stopBurst: AtomicBoolean?
         ): CapturedPage {
             val appHint = "知乎"
+            val maxPages = SettingsStore.scrollDepth(s).zhihuMax
             val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|推荐阅读|广告\\s*$|知乎广告)")
             val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "禁止转载")
             val (mergedHeaders, cleaned) = captureSlowScrollText(
                 s = s,
                 appHint = appHint,
-                maxPages = 14,
+                maxPages = maxPages,
                 cutRegex = cutRegex,
                 endMarkers = endMarkers,
                 onProgress = onProgress,
@@ -345,7 +347,7 @@ class ReadAccessibilityService : AccessibilityService() {
         }
 
         /**
-         * 浏览器「自动滚屏读全文」：完整复用知乎平滑慢拖，最多 12 屏，遇评论/推荐/版权行刹停。
+         * 浏览器「自动滚屏读全文」：完整复用知乎平滑慢拖，上限跟随设置中的滚屏深度，遇评论/推荐/版权行刹停。
          */
         private fun captureBrowserPage(
             s: ReadAccessibilityService,
@@ -353,12 +355,13 @@ class ReadAccessibilityService : AccessibilityService() {
             stopBurst: AtomicBoolean?
         ): CapturedPage {
             val appHint = "浏览器"
+            val maxPages = SettingsStore.scrollDepth(s).browserMax
             val cutRegex = Regex("^(全部评论|热门评论|写评论|发表评论|相关推荐|推荐阅读|猜你喜欢|延伸阅读|广告\\s*$|Copyright|©\\s*\\d{4})")
             val endMarkers = listOf("本文来自", "原文链接", "责任编辑", "著作权归作者所有", "禁止转载", "阅读原文")
             val (mergedHeaders, cleaned) = captureSlowScrollText(
                 s = s,
                 appHint = appHint,
-                maxPages = 12,
+                maxPages = maxPages,
                 cutRegex = cutRegex,
                 endMarkers = endMarkers,
                 onProgress = onProgress,
@@ -377,10 +380,10 @@ class ReadAccessibilityService : AccessibilityService() {
         }
 
         /**
-         * 购物软件「5屏图文 + 隐私硬拦截」：
+         * 购物软件「多屏图文 + 隐私硬拦截」：
          * - 每次滚屏前实时校验 isEcommerceSafeToRead()，严禁读取订单/地址/支付/结算界面；
          * - 首屏仅抓取 1 张图做 OCR/视觉互补（绝不连拍多张）；
-         * - 遇“猜你喜欢/看了又看/为你推荐”立即刹停，避免卷入无限推荐流。
+         * - 遇“猜你喜欢/看了又看/为你推荐”立即刹停，staleLimit = 3 以越过商品纯图分割带。
          */
         private fun captureEcommercePage(
             s: ReadAccessibilityService,
@@ -389,18 +392,20 @@ class ReadAccessibilityService : AccessibilityService() {
         ): CapturedPage {
             if (!isEcommerceSafeToRead()) return CapturedPage("", "", emptyList())
             val appHint = nameOf(lastPkg).ifBlank { "购物" }
+            val maxPages = SettingsStore.scrollDepth(s).ecommerceMax
             val firstShot = captureSingleFallbackOcr(s, appHint, force = false)
             val cutRegex = Regex("^(猜你喜欢|看了又看|为你推荐|店铺推荐|同类推荐|相关推荐|更多推荐|本店热销|大家都在买|逛逛更多)")
             val endMarkers = listOf("已经到底了", "没有更多了", "到底啦")
             val (mergedHeaders, cleanedDom) = captureSlowScrollText(
                 s = s,
                 appHint = appHint,
-                maxPages = 5,
+                maxPages = maxPages,
                 cutRegex = cutRegex,
                 endMarkers = endMarkers,
                 onProgress = onProgress,
                 stopBurst = stopBurst,
-                safetyCheck = { isEcommerceSafeToRead() }
+                safetyCheck = { isEcommerceSafeToRead() },
+                staleLimit = 3
             )
             val merged = ContentCleaner.mergeBodyAndOcr(cleanedDom, firstShot?.second.orEmpty(), appHint)
             val bestTitle = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)

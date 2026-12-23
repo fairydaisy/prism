@@ -6,14 +6,23 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,15 +56,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,11 +85,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jarvis.pocket.v2.domain.model.AnalysisRecord
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
 import com.jarvis.pocket.v2.ui.AppUiState
 import com.jarvis.pocket.v2.ui.AppViewModel
-import com.jarvis.pocket.v2.ui.components.ScoreBadge
+import com.jarvis.pocket.v2.ui.components.EditorialTabStrip
 import com.jarvis.pocket.v2.ui.components.SurfaceCard
 import com.jarvis.pocket.v2.ui.components.tierToneColor
 import com.jarvis.pocket.v2.ui.theme.JarvisTheme
@@ -213,15 +221,14 @@ fun CardDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp)
         ) {
             if (cardState.loading) {
-                SurfaceCard(modifier = Modifier.padding(bottom = 12.dp)) {
+                SurfaceCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                     Row(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
                         Spacer(Modifier.width(12.dp))
                         Text("正在重新分析…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         TextButton(onClick = { vm.cancelCardWork() }) { Text("取消") }
@@ -229,59 +236,42 @@ fun CardDetailScreen(
                 }
             }
 
-            // 标题与元信息
-            if (item.title.isNotBlank()) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = c.textPrimary
-                )
-                Spacer(Modifier.height(6.dp))
-            }
-            val subLine = listOf(item.appName, item.author).filter { it.isNotBlank() }.joinToString(" · ")
-            if (subLine.isNotBlank()) {
-                Text(subLine, style = MaterialTheme.typography.labelMedium, color = c.textMuted)
-                Spacer(Modifier.height(6.dp))
-            }
-
-            // 路由元数据标签（类型 / 技能 / 评分方案）
-            if (activeRec != null) {
-                val routedCat = activeRec.card.optString("routedCategory").trim()
-                val sName = skillMap[activeRec.skillId]?.name.orEmpty()
-                val rName = if (ui.scoringState.enabled) activeRec.card.optString("rubricName").trim() else ""
-                val chips = buildList {
-                    if (routedCat.isNotBlank()) add("智能识别 · $routedCat")
-                    if (sName.isNotBlank()) add(sName)
-                    if (rName.isNotBlank()) add(rName)
+            // 杂志式大标题 + 单行纯文字元信息（零装饰小胶囊）
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                if (item.title.isNotBlank()) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = c.textPrimary
+                    )
+                    Spacer(Modifier.height(8.dp))
                 }
-                if (chips.isNotEmpty()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    ) {
-                        items(chips) { label ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = c.card,
-                                border = BorderStroke(1.dp, c.hairline)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+                val metaLine = buildList {
+                    if (item.appName.isNotBlank()) add(item.appName)
+                    if (item.author.isNotBlank()) add(item.author)
+                    if (activeRec != null) {
+                        val sName = skillMap[activeRec.skillId]?.name.orEmpty()
+                        if (sName.isNotBlank()) add(sName)
+                        val rName = if (ui.scoringState.enabled) activeRec.card.optString("rubricName").trim() else ""
+                        if (rName.isNotBlank()) add(rName)
                     }
+                }.joinToString(" · ")
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.textMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            // 切换到多个技能结果
+            // 多技能切换（仅在确实存在 ≥2 份分析时出现）
             if (analyses.size >= 2) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 ) {
                     items(analyses, key = { it.id }) { rec ->
                         val sName = skillMap[rec.skillId]?.name ?: rec.skillId
@@ -289,132 +279,151 @@ fun CardDetailScreen(
                         FilterChip(
                             selected = rec.skillId == activeRec?.skillId,
                             onClick = { selectedSkillId = rec.skillId },
-                            label = { Text(lbl) }
+                            label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
             }
 
-            // 视图切换：解读 / 原文
+            // 无框杂志下划线切换：解析结果 / 干净原文
             val hasSource = item.cleanText.isNotBlank() || item.rawText.isNotBlank()
             if (hasSource) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-                    SegmentedButton(
-                        selected = readerTab == 0,
-                        onClick = { readerTab = 0 },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2)
-                    ) { Text("解析结果") }
-                    SegmentedButton(
-                        selected = readerTab == 1,
-                        onClick = { readerTab = 1 },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2)
-                    ) {
-                        val len = item.formattedText.ifBlank { item.cleanText }.length
-                        Text("干净原文 ($len 字)")
-                    }
-                }
+                val len = item.formattedText.ifBlank { item.cleanText }.length
+                Spacer(Modifier.height(6.dp))
+                EditorialTabStrip(
+                    tabs = listOf("解析结果", "干净原文 ($len 字)"),
+                    selectedIndex = readerTab,
+                    onSelect = { readerTab = it }
+                )
             }
 
-            if (readerTab == 0) {
-                // 条件评分区（评分插件开启且当前分析包含有效分时展示）
-                if (activeRec != null && activeRec.total >= 0 && (ui.scoringState.enabled || isDemo)) {
-                    ScoringSummaryBlock(activeRec)
-                    Spacer(Modifier.height(14.dp))
-                }
+            Spacer(Modifier.height(16.dp))
 
-                // 截图缩略预览
-                item.mediaPaths.firstOrNull()?.let { path ->
-                    val bmp = remember(path) {
-                        val f = File(path)
-                        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                if (readerTab == 0) {
+                    if (activeRec != null && activeRec.total >= 0 && (ui.scoringState.enabled || isDemo)) {
+                        ScoringSummaryBlock(activeRec)
+                        Spacer(Modifier.height(18.dp))
                     }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .padding(bottom = 14.dp)
-                        )
-                    }
-                }
 
-                if (activeRec != null) {
-                    AnalysisSectionsBody(activeRec)
-                    val verifyArr = activeRec.card.optJSONArray("verifySources")
-                    if (verifyArr != null && verifyArr.length() > 0) {
-                        Spacer(Modifier.height(12.dp))
-                        SurfaceCard {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("参考来源", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                                for (i in 0 until verifyArr.length()) {
-                                    val src = verifyArr.optJSONObject(i) ?: continue
-                                    val sUrl = src.optString("url").trim()
-                                    val sTitle = src.optString("title", sUrl).trim()
-                                    if (sUrl.isBlank()) continue
-                                    OutlinedButton(
-                                        onClick = {
+                    // 截图缩略预览
+                    item.mediaPaths.firstOrNull()?.let { path ->
+                        val bmp = remember(path) {
+                            val f = File(path)
+                            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .padding(bottom = 18.dp)
+                            )
+                        }
+                    }
+
+                    if (activeRec != null) {
+                        AnalysisSectionsBody(activeRec)
+
+                        // 按需懒加载 · 折叠式深度全貌分析
+                        if (!isDemo) {
+                            Spacer(Modifier.height(4.dp))
+                            DeepFullAnalysisBlock(
+                                rec = activeRec,
+                                expanding = cardState.expandingDeepId == activeRec.id,
+                                onRequestExpand = { onReady ->
+                                    vm.expandDeepAnalysis(item.id, activeRec.id, activeRec.skillId, onReady)
+                                }
+                            )
+                        }
+
+                        val verifyArr = activeRec.card.optJSONArray("verifySources")
+                        if (verifyArr != null && verifyArr.length() > 0) {
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+                            Spacer(Modifier.height(14.dp))
+                            Text("参考来源", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
+                            Spacer(Modifier.height(8.dp))
+                            for (i in 0 until verifyArr.length()) {
+                                val src = verifyArr.optJSONObject(i) ?: continue
+                                val sUrl = src.optString("url").trim()
+                                val sTitle = src.optString("title", sUrl).trim()
+                                if (sUrl.isBlank()) continue
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
                                             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sUrl))) }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Rounded.OpenInBrowser, null, Modifier.size(16.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(sTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.OpenInBrowser, null, tint = c.accent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = sTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = c.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
                     }
+
+                    if (item.url.isNotBlank()) {
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url))) }
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.OpenInBrowser, null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("在浏览器打开原文", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                        }
+                    }
+
+                    if (activeRec != null) {
+                        val meta = activeRec.card.optJSONObject("meta")
+                        val modelLabel = meta?.optString("model").orEmpty().ifBlank { activeRec.model }
+                        val elapsedMs = meta?.optLong("elapsedMs", 0L) ?: 0L
+                        val totalTokens = meta?.optInt("totalTokens", 0) ?: 0
+                        val parts = buildList {
+                            if (modelLabel.isNotBlank()) add(modelLabel)
+                            if (elapsedMs > 0L) add(String.format(java.util.Locale.US, "%.1fs", elapsedMs / 1000.0))
+                            if (totalTokens > 0) add(String.format(java.util.Locale.US, "%,d tokens", totalTokens))
+                        }
+                        if (parts.isNotEmpty()) {
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                text = parts.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted
+                            )
+                        }
+                    }
+                } else {
+                    SourceReaderTab(
+                        item = item,
+                        showRaw = showRawText,
+                        formattingAi = cardState.formattingAi,
+                        onToggleRaw = { showRawText = !showRawText },
+                        onAiFormat = { vm.formatCardRawWithAi(item.id) }
+                    )
                 }
 
-                if (item.url.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url))) }
-                        },
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.OpenInBrowser, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("在浏览器打开原文")
-                    }
-                }
-                if (activeRec != null) {
-                    val meta = activeRec.card.optJSONObject("meta")
-                    val modelLabel = meta?.optString("model").orEmpty().ifBlank { activeRec.model }
-                    val elapsedMs = meta?.optLong("elapsedMs", 0L) ?: 0L
-                    val totalTokens = meta?.optInt("totalTokens", 0) ?: 0
-                    val parts = buildList {
-                        if (modelLabel.isNotBlank()) add(modelLabel)
-                        if (elapsedMs > 0L) add(String.format(java.util.Locale.US, "%.1fs", elapsedMs / 1000.0))
-                        if (totalTokens > 0) add(String.format(java.util.Locale.US, "%,d tokens", totalTokens))
-                    }
-                    if (parts.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = parts.joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.textMuted
-                        )
-                    }
-                }
-            } else {
-                // Reader 模式干净原文 + 按需 AI 精修排版
-                SourceReaderTab(
-                    item = item,
-                    showRaw = showRawText,
-                    formattingAi = cardState.formattingAi,
-                    onToggleRaw = { showRawText = !showRawText },
-                    onAiFormat = { vm.formatCardRawWithAi(item.id) }
-                )
+                Spacer(Modifier.height(48.dp))
             }
-
-            Spacer(Modifier.height(40.dp))
         }
     }
 
@@ -423,7 +432,7 @@ fun CardDetailScreen(
             onDismissRequest = { showSkillPicker = false },
             title = { Text("选择分析技能") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (s in ui.skills) {
                         TextButton(
                             onClick = {
@@ -471,16 +480,22 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
             Modifier.clickable { expanded = !expanded }
         } else Modifier
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "${rec.total}",
-                    style = MaterialTheme.typography.headlineMedium,
+                    fontSize = 30.sp,
+                    lineHeight = 32.sp,
+                    fontWeight = FontWeight.Bold,
                     color = toneColor,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum")
                 )
-                Spacer(Modifier.width(10.dp))
-                ScoreBadge(rec.total, rec.grade, rec.tierTone)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = rec.grade,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = toneColor
+                )
                 Spacer(Modifier.weight(1f))
                 if (rubricName.isNotBlank()) {
                     Text(rubricName, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
@@ -512,9 +527,15 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
                 }
             }
 
-            if (expanded && rec.dimensionScores.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AnimatedVisibility(
+                visible = expanded && rec.dimensionScores.isNotEmpty(),
+                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     for ((k, v) in rec.dimensionScores) {
                         val label = dimNamesJson?.optString(k)?.takeIf { it.isNotBlank() } ?: k
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -522,7 +543,7 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = c.textSecondary,
-                                modifier = Modifier.width(82.dp)
+                                modifier = Modifier.width(88.dp)
                             )
                             LinearProgressIndicator(
                                 progress = { (v.coerceIn(0, 100) / 100f) },
@@ -530,10 +551,10 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
                                 trackColor = c.cardMuted,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(12.dp))
                             Text(
                                 text = "$v",
                                 style = MaterialTheme.typography.labelMedium,
@@ -553,18 +574,28 @@ private fun AnalysisSectionsBody(rec: AnalysisRecord) {
     val c = JarvisTheme.colors
     val oneLine = rec.card.optString("oneLine").trim()
     if (oneLine.isNotBlank()) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = c.accentSoft,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+        // 杂志式引文竖线呈现核心结论，清爽高级
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(bottom = 22.dp)
         ) {
-            Text(
-                text = oneLine,
-                style = MaterialTheme.typography.bodyLarge,
-                color = c.textPrimary,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(14.dp)
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(c.accent)
             )
+            Spacer(Modifier.width(14.dp))
+            SelectionContainer {
+                Text(
+                    text = oneLine,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary
+                )
+            }
         }
     }
 
@@ -602,10 +633,97 @@ private fun AnalysisSectionsBody(rec: AnalysisRecord) {
     }
 }
 
+/**
+ * 按需懒加载 · 折叠式深度全貌：
+ * - 未生成时：点击即调用模型生成 450-750 字完整分析并持久化缓存；
+ * - 已缓存时：默认折叠，点击丝滑展开/收起，零网络消耗。
+ */
+@Composable
+private fun DeepFullAnalysisBlock(
+    rec: AnalysisRecord,
+    expanding: Boolean,
+    onRequestExpand: (onDone: (Boolean) -> Unit) -> Unit
+) {
+    val c = JarvisTheme.colors
+    val deepSecs = rec.card.optJSONObject("deepSections")
+    val hasDeep = (deepSecs?.length() ?: 0) > 0
+    var expanded by remember(rec.id) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !expanding) {
+                    if (hasDeep) {
+                        expanded = !expanded
+                    } else {
+                        onRequestExpand { ok -> if (ok) expanded = true }
+                    }
+                }
+                .padding(vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = when {
+                    expanding -> "正在展开深度全貌…"
+                    hasDeep && expanded -> "收起深度全貌"
+                    hasDeep -> "展开深度全貌"
+                    else -> "展开深度全貌"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                color = c.accent,
+                modifier = Modifier.weight(1f)
+            )
+            if (expanding) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = c.accent
+                )
+            } else {
+                Icon(
+                    imageVector = if (hasDeep && expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = hasDeep && expanded,
+            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+        ) {
+            Column(modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+                if (deepSecs != null) {
+                    val keys = deepSecs.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = deepSecs.optString(k).trim()
+                        if (v.isNotBlank() && v != "null") SectionParagraph(k, v)
+                    }
+                }
+                val dqs = rec.card.optJSONArray("deepQuestions")
+                if (dqs != null && dqs.length() > 0) {
+                    val qText = buildString {
+                        for (i in 0 until dqs.length()) {
+                            append(i + 1).append(". ").append(dqs.optString(i)).append('\n')
+                        }
+                    }.trim()
+                    SectionParagraph("延伸追问", qText)
+                }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+    }
+}
+
 @Composable
 private fun SectionParagraph(title: String, body: String) {
     val c = JarvisTheme.colors
-    Column(modifier = Modifier.padding(bottom = 16.dp)) {
+    Column(modifier = Modifier.padding(bottom = 18.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
@@ -639,8 +757,10 @@ private fun SourceReaderTab(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         OutlinedButton(
@@ -654,19 +774,18 @@ private fun SourceReaderTab(
                 Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(16.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Text(if (item.formattedText.isNotBlank()) "重新 AI 排版" else "AI 精修排版")
+            Text(if (item.formattedText.isNotBlank()) "重新排版" else "AI 精修排版")
         }
         if (item.rawText.isNotBlank()) {
             TextButton(onClick = onToggleRaw) {
-                Text(if (showRaw) "查看清洗正文" else "原始抓取", color = c.textSecondary)
+                Text(if (showRaw) "看清洗正文" else "看原始抓取", color = c.textSecondary)
             }
         }
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = c.card,
-        border = BorderStroke(0.5.dp, c.hairline),
         modifier = Modifier.fillMaxWidth()
     ) {
         SelectionContainer {

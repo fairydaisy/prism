@@ -8,6 +8,7 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.ScrollDepthPreset
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
@@ -230,6 +231,18 @@ object SettingsStore {
 
     fun setAutoCleanImages(ctx: Context, enabled: Boolean) {
         sp(ctx).edit().putBoolean("auto_clean_images", enabled).apply()
+        bump()
+    }
+
+    // ---------- 自动滚屏深度上限 ----------
+
+    fun scrollDepth(ctx: Context): ScrollDepthPreset {
+        val raw = sp(ctx).getString("scroll_depth_preset", ScrollDepthPreset.STANDARD.name)
+        return runCatching { ScrollDepthPreset.valueOf(raw ?: "") }.getOrDefault(ScrollDepthPreset.STANDARD)
+    }
+
+    fun setScrollDepth(ctx: Context, preset: ScrollDepthPreset) {
+        sp(ctx).edit().putString("scroll_depth_preset", preset.name).apply()
         bump()
     }
 

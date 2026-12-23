@@ -39,6 +39,18 @@ data class RouteDecision(
 
 object ContentRouter {
 
+    private val SKILL_DEFAULT_RUBRIC = mapOf(
+        "promo_guard" to RubricPresets.ID_ANTI_HYPE,
+        "story_audit" to RubricPresets.ID_STORY_CREDIBILITY,
+        "science_factcheck" to RubricPresets.ID_SCIENCE_FACTCHECK,
+        "rigorous_dissect" to RubricPresets.ID_RIGOROUS_AUDIT,
+        "daily_reader" to RubricPresets.ID_DAILY_BALANCED,
+        "news_verify" to RubricPresets.ID_NEWS_SOURCE_VERIFY,
+        "atomic_card" to RubricPresets.ID_ATOMIC_INSPIRATION
+    )
+
+    fun defaultRubricIdForSkill(skillId: String): String? = SKILL_DEFAULT_RUBRIC[skillId]
+
     fun buildClassifierSystemPrompt(): String =
         "你是超轻量内容分类器。请根据标题与正文判断内容所属主分类，只输出一个 JSON 对象：\n" +
             "{\"category\":\"<id>\",\"reason\":\"15字内理由\",\"claims\":[\"待联网核查的关键事实或数据\"]}\n" +
@@ -187,11 +199,23 @@ object ContentRouter {
         decision: RouteDecision?,
         candidateRubrics: List<ScoringRubric>,
         fallbackRubric: ScoringRubric?,
-        autoSelectRubric: Boolean
+        autoSelectRubric: Boolean,
+        selectedSkillId: String = ""
     ): ScoringRubric? {
         if (!autoSelectRubric || decision == null) return fallbackRubric
         if (candidateRubrics.isEmpty()) return fallbackRubric
         if (candidateRubrics.size == 1) return candidateRubrics.first()
+        // 1. 优先尊重用户自定义评分方案（builtIn = false）
+        if (decision.selectedRubricId.isNotBlank()) {
+            candidateRubrics.firstOrNull { it.id == decision.selectedRubricId && !it.builtIn }?.let { return it }
+        }
+        // 2. 未自定义时，优先对齐已选技能配套的默认内置评分方案（防止技能与标尺错位）
+        if (selectedSkillId.isNotBlank()) {
+            defaultRubricIdForSkill(selectedSkillId)?.let { mappedId ->
+                candidateRubrics.firstOrNull { it.id == mappedId }?.let { return it }
+            }
+        }
+        // 3. 兜底回退到路由器指定的方案 / 分类默认方案 / 当前默认方案
         if (decision.selectedRubricId.isNotBlank()) {
             candidateRubrics.firstOrNull { it.id == decision.selectedRubricId }?.let { return it }
         }
