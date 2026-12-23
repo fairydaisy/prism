@@ -126,4 +126,32 @@ class ContentCleanerTest {
         assertTrue(merged.contains("【图片文字】"))
         assertTrue(merged.contains("第1步：列清固定支出"))
     }
+
+    @Test
+    fun stripsEcommerceAccessibilityButtonNoiseFromTitleAndBody() {
+        val raw = """
+            宝贝按钮已选中
+            评价按钮未选中
+            详情选项卡
+            厚底老爹鞋增高6cm免系带男女同款
+
+            真实上脚脚感偏软，鞋底增高明显，建议按日常尺码选大一码。
+            加入购物车
+            立即购买
+        """.trimIndent()
+        val cleaned = ContentCleaner.clean(raw, "淘宝")
+        assertFalse(cleaned.cleanText.contains("宝贝按钮已选中"))
+        assertFalse(cleaned.cleanText.contains("评价按钮未选中"))
+        assertFalse(cleaned.cleanText.contains("详情选项卡"))
+        assertTrue(cleaned.cleanText.contains("厚底老爹鞋增高6cm免系带男女同款"))
+
+        val picked = ContentCleaner.pickBestTitle(
+            headerLines = listOf("宝贝按钮已选中", "评价按钮未选中"),
+            bodyText = cleaned.cleanText,
+            appHint = "淘宝"
+        )
+        assertEquals("厚底老爹鞋增高6cm免系带男女同款", picked)
+        assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("宝贝按钮已选中", cleaned.cleanText))
+        assertTrue(ContentCleaner.isLikelyWeakOrTruncatedTitle("评价选项卡", cleaned.cleanText))
+    }
 }

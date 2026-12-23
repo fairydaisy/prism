@@ -38,7 +38,8 @@ object ContentCleaner {
         Regex("^【第\\s*\\d+\\s*页】$"),
         Regex("^\\d{1,2}:\\d{2}\\s*/\\s*\\d{1,2}:\\d{2}$"),
         Regex("^\\d{1,2}[-/]\\d{1,2}(\\s+\\d{1,2}:\\d{2})?$"),
-        Regex("^—{3,}$|^-{3,}$|^={3,}$")
+        Regex("^—{3,}$|^-{3,}$|^={3,}$"),
+        Regex("^.{1,10}(按钮已选中|按钮未选中|已选中|未选中|选项卡|按钮)$")
     )
 
     private val inlineMetricTail = Regex(
@@ -87,7 +88,10 @@ object ContentCleaner {
 
     private val titleNoiseSubstrings = listOf(
         "大家都在搜", "搜你想看", "知乎热榜", "知乎盐选", "回答了问题", "赞同了", "关注了",
-        "粉丝", "位答主", "IP属地", "IP 属地", "认证", "专栏", "相关推荐", "广告"
+        "粉丝", "位答主", "IP属地", "IP 属地", "认证", "专栏", "相关推荐", "广告",
+        "按钮已选中", "按钮未选中", "已选中", "未选中", "选项卡",
+        "加入购物车", "立即购买", "领券购买", "领券下单", "回到顶部", "返回顶部",
+        "店铺首页", "进店逛逛", "客服消息", "购物车"
     )
 
     fun pickBestTitle(headerLines: List<String>, bodyText: String, appHint: String = ""): String {
@@ -177,7 +181,7 @@ object ContentCleaner {
         if (t.isBlank() || t.length < 6 || t == "图片内容") return true
         if (t.endsWith("...") || t.endsWith("…")) return true
         if (t.startsWith("作者") || t.startsWith("来源") || t.startsWith("回复")) return true
-        if (listOf("粉丝", "赞同", "关注", "大家都在搜", "搜你想看").any { t.contains(it) }) return true
+        if (listOf("粉丝", "赞同", "关注", "大家都在搜", "搜你想看", "按钮", "已选中", "未选中", "选项卡").any { t.contains(it) }) return true
         if (bodyText.length >= 80 && !t.endsWith('？') && !t.endsWith('?')) {
             val head = bodyText.take(800).replace(Regex("[\\s\\p{P}]"), "")
             val tNorm = t.replace(Regex("[\\s\\p{P}]"), "")
