@@ -7,7 +7,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import com.jarvis.pocket.v2.capture.FloatingOrbService
 import com.jarvis.pocket.v2.data.PipelineHost
+import com.jarvis.pocket.v2.domain.importer.V1ConfigImporter
 import com.jarvis.pocket.v2.domain.net.Sources
+import com.jarvis.pocket.v2.ui.MainActivity
 import com.jarvis.pocket.v2.util.Logx
 import com.jarvis.pocket.v2.util.MediaFiles
 import com.jarvis.pocket.v2.util.Notifier
@@ -22,6 +24,7 @@ class ShareActivity : ComponentActivity() {
 
     companion object {
         private const val MAX_IMAGES = 6
+        private const val MAX_CONFIG_BYTES = 512 * 1024
         private val shareExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "jarvis-v2-share").apply { isDaemon = true }
         }
@@ -31,6 +34,14 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val appCtx = applicationContext
         Logx.init(appCtx)
+
+        // 优先识别配置文件分享（application/json / octet-stream 或 JSON 文本）
+        val configJson = extractConfigJson(intent)
+        if (configJson != null) {
+            forwardConfigToMain(configJson)
+            finish()
+            return
+        }
 
         val images = extractImageUris(intent)
         if (images.isNotEmpty()) {
@@ -91,6 +102,46 @@ class ShareActivity : ComponentActivity() {
     override fun finish() {
         super.finish()
         overridePendingTransition(0, 0)
+    }
+
+    private fun extractConfigJson(intent: Intent?): String? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val type = intent.type.orEmpty().lowercase()
+        if (type == "application/json" || type == "application/octet-stream") {
+            @Suppress("DEPRECATION")
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (uri != null) {
+                val raw = readBoundedText(uri)
+                if (raw != null && V1ConfigImporter.looksLikeConfigJson(raw)) return raw
+            }
+        }
+        val plain = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        if (V1ConfigImporter.looksLikeConfigJson(plain)) return plain
+        return null
+    }
+
+    private fun readBoundedText(uri: Uri): String? {
+        return runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(MAX_CONFIG_BYTES + 1)
+                var total = 0
+                while (total < buf.size) {
+                    val n = input.read(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total > MAX_CONFIG_BYTES) return null
+                String(buf, 0, total, Charsets.UTF_8)
+            }
+        }.getOrNull()
+    }
+
+    private fun forwardConfigToMain(rawJson: String) {
+        val i = Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_IMPORT_CONFIG_JSON, rawJson)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        runCatching { startActivity(i) }
     }
 
     private fun extractImageUris(intent: Intent?): List<Uri> {

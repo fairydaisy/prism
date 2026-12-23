@@ -174,7 +174,8 @@ class AnalysisPipelineTest {
         assertEquals(1, ports.visionCalls)
         assertEquals(0, ports.chatCalls)
         assertEquals("看图解析成功", res.oneLine)
-        assertEquals(72, res.total)
+        // 75/74/70/68 => 校准后 81/80/77/75 => 加权约 79
+        assertEquals(79, res.total)
 
         // 若看图返回非法内容，会自动 JSON 重试一次（共 3 次视觉调用）后再降级到本地 OCR + 文本分析
         ports.visionResponse = "invalid json"

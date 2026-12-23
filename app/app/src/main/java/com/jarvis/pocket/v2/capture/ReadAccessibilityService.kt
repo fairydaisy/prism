@@ -151,6 +151,12 @@ class ReadAccessibilityService : AccessibilityService() {
             if (lastPkg == "com.zhihu.android" && allowAutoScroll) {
                 return captureZhihuPage(s, onProgress, stopBurst)
             }
+            if (ReadWhitelistDefaults.isBrowserApp(lastPkg) && allowAutoScroll) {
+                return captureBrowserPage(s, onProgress, stopBurst)
+            }
+            if (ReadWhitelistDefaults.isEcommerceApp(lastPkg) && allowAutoScroll) {
+                return captureEcommercePage(s, onProgress, stopBurst)
+            }
             val (headerLines, rawTree) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
             val cleanedTree = ContentCleaner.clean(rawTree, appHint).cleanText
             var bestTitle = ContentCleaner.pickBestTitle(headerLines, cleanedTree, appHint)
@@ -209,24 +215,19 @@ class ReadAccessibilityService : AccessibilityService() {
             return stopBurst?.get() != true
         }
 
-        /**
-         * 知乎「自动滚屏读全文」：
-         * - 仅在悬浮球主动点按时触发（allowAutoScroll = true），纯文本不截图、零视觉 Token 消耗；
-         * - 自动识别评论区 / 下一个回答 / 文末编辑时间并及时刹停，避免杂音混入。
-         */
-        private fun captureZhihuPage(
+        private fun captureSlowScrollText(
             s: ReadAccessibilityService,
+            appHint: String,
+            maxPages: Int,
+            cutRegex: Regex,
+            endMarkers: List<String>,
             onProgress: ((step: Int, total: Int) -> Unit)?,
-            stopBurst: AtomicBoolean?
-        ): CapturedPage {
-            val appHint = "知乎"
+            stopBurst: AtomicBoolean?,
+            safetyCheck: (() -> Boolean)? = null
+        ): Pair<List<String>, String> {
             val dm = s.resources.displayMetrics
             val sw = dm.widthPixels.toFloat()
             val sh = dm.heightPixels.toFloat()
-            val maxPages = 14
-
-            val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|推荐阅读|广告\\s*$|知乎广告)")
-            val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "禁止转载")
 
             val (firstHeaders, firstBody) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
             val mergedHeaders = ArrayList<String>(firstHeaders)
@@ -263,9 +264,11 @@ class ReadAccessibilityService : AccessibilityService() {
             var (_, hitEnd) = appendScreen(firstBody)
             var step = 1
             while (!hitEnd && step < maxPages && stopBurst?.get() != true) {
+                if (safetyCheck != null && !safetyCheck()) break
                 // 平滑慢拖约 44% 屏高，避免触发惯性飞滑跳过中间段落
                 if (!s.performSwipe(sw * 0.50f, sh * 0.74f, sw * 0.50f, sh * 0.30f, 580L)) break
                 if (!interruptibleSleep(420L, stopBurst)) break
+                if (safetyCheck != null && !safetyCheck()) break
                 step++
                 onProgress?.invoke(step, maxPages)
                 val (nextHeaders, nextBody) = runCatching { s.readScreenTree() }.getOrDefault(emptyList<String>() to "")
@@ -287,27 +290,122 @@ class ReadAccessibilityService : AccessibilityService() {
 
             val mergedRaw = collectedLines.joinToString("\n")
             val cleaned = ContentCleaner.clean(mergedRaw, appHint).cleanText
+            return mergedHeaders to cleaned
+        }
+
+        private fun captureSingleFallbackOcr(
+            s: ReadAccessibilityService,
+            appHint: String,
+            force: Boolean
+        ): Pair<File, String>? {
+            val ctx = s.applicationContext
+            val bmp = ScreenCapture.grab(s, force = force) ?: return null
+            val file = try {
+                ScreenCapture.saveJpeg(ctx, bmp)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            } ?: return null
+            val ocr = OcrEngine.recognizeSingle(ctx, file)
+            val cleanedOcr = ContentCleaner.clean(ocr, appHint).cleanText
+            return file to cleanedOcr
+        }
+
+        /**
+         * 知乎「自动滚屏读全文」：
+         * - 仅在悬浮球主动点按时触发（allowAutoScroll = true），纯文本不截图、零视觉 Token 消耗；
+         * - 自动识别评论区 / 下一个回答 / 文末编辑时间并及时刹停，避免杂音混入。
+         */
+        private fun captureZhihuPage(
+            s: ReadAccessibilityService,
+            onProgress: ((step: Int, total: Int) -> Unit)?,
+            stopBurst: AtomicBoolean?
+        ): CapturedPage {
+            val appHint = "知乎"
+            val cutRegex = Regex("^(全部评论|查看全部\\s*\\d*\\s*条评论|写下你的评论|还没有评论|下一个回答|继续浏览下一个回答|相关推荐|推荐阅读|广告\\s*$|知乎广告)")
+            val endMarkers = listOf("编辑于 ", "发布于 ", "著作权归作者所有", "禁止转载")
+            val (mergedHeaders, cleaned) = captureSlowScrollText(
+                s = s,
+                appHint = appHint,
+                maxPages = 14,
+                cutRegex = cutRegex,
+                endMarkers = endMarkers,
+                onProgress = onProgress,
+                stopBurst = stopBurst
+            )
             if (cleaned.length < 40) {
-                // 纯图回答或 WebView 节点极少时自动降级拍 1 张当前屏 OCR / 视觉
-                val ctx = s.applicationContext
-                val bmp = ScreenCapture.grab(s, force = true)
-                if (bmp != null) {
-                    val file = try {
-                        ScreenCapture.saveJpeg(ctx, bmp)
-                    } finally {
-                        if (!bmp.isRecycled) bmp.recycle()
-                    }
-                    if (file != null) {
-                        val ocr = OcrEngine.recognizeSingle(ctx, file)
-                        val cleanedOcr = ContentCleaner.clean(ocr, appHint).cleanText
-                        val merged = ContentCleaner.mergeBodyAndOcr(cleaned, cleanedOcr, appHint)
-                        val title = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)
-                        return CapturedPage(title, merged, listOf(file.absolutePath))
-                    }
+                val shot = captureSingleFallbackOcr(s, appHint, force = true)
+                if (shot != null) {
+                    val merged = ContentCleaner.mergeBodyAndOcr(cleaned, shot.second, appHint)
+                    val title = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)
+                    return CapturedPage(title, merged, listOf(shot.first.absolutePath))
                 }
             }
             val bestTitle = ContentCleaner.pickBestTitle(mergedHeaders, cleaned, appHint)
             return CapturedPage(bestTitle, cleaned, emptyList())
+        }
+
+        /**
+         * 浏览器「自动滚屏读全文」：完整复用知乎平滑慢拖，最多 12 屏，遇评论/推荐/版权行刹停。
+         */
+        private fun captureBrowserPage(
+            s: ReadAccessibilityService,
+            onProgress: ((step: Int, total: Int) -> Unit)?,
+            stopBurst: AtomicBoolean?
+        ): CapturedPage {
+            val appHint = "浏览器"
+            val cutRegex = Regex("^(全部评论|热门评论|写评论|发表评论|相关推荐|推荐阅读|猜你喜欢|延伸阅读|广告\\s*$|Copyright|©\\s*\\d{4})")
+            val endMarkers = listOf("本文来自", "原文链接", "责任编辑", "著作权归作者所有", "禁止转载", "阅读原文")
+            val (mergedHeaders, cleaned) = captureSlowScrollText(
+                s = s,
+                appHint = appHint,
+                maxPages = 12,
+                cutRegex = cutRegex,
+                endMarkers = endMarkers,
+                onProgress = onProgress,
+                stopBurst = stopBurst
+            )
+            if (cleaned.length < 40) {
+                val shot = captureSingleFallbackOcr(s, appHint, force = true)
+                if (shot != null) {
+                    val merged = ContentCleaner.mergeBodyAndOcr(cleaned, shot.second, appHint)
+                    val title = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)
+                    return CapturedPage(title, merged, listOf(shot.first.absolutePath))
+                }
+            }
+            val bestTitle = ContentCleaner.pickBestTitle(mergedHeaders, cleaned, appHint)
+            return CapturedPage(bestTitle, cleaned, emptyList())
+        }
+
+        /**
+         * 购物软件「5屏图文 + 隐私硬拦截」：
+         * - 每次滚屏前实时校验 isEcommerceSafeToRead()，严禁读取订单/地址/支付/结算界面；
+         * - 首屏仅抓取 1 张图做 OCR/视觉互补（绝不连拍多张）；
+         * - 遇“猜你喜欢/看了又看/为你推荐”立即刹停，避免卷入无限推荐流。
+         */
+        private fun captureEcommercePage(
+            s: ReadAccessibilityService,
+            onProgress: ((step: Int, total: Int) -> Unit)?,
+            stopBurst: AtomicBoolean?
+        ): CapturedPage {
+            if (!isEcommerceSafeToRead()) return CapturedPage("", "", emptyList())
+            val appHint = nameOf(lastPkg).ifBlank { "购物" }
+            val firstShot = captureSingleFallbackOcr(s, appHint, force = false)
+            val cutRegex = Regex("^(猜你喜欢|看了又看|为你推荐|店铺推荐|同类推荐|相关推荐|更多推荐|本店热销|大家都在买|逛逛更多)")
+            val endMarkers = listOf("已经到底了", "没有更多了", "到底啦")
+            val (mergedHeaders, cleanedDom) = captureSlowScrollText(
+                s = s,
+                appHint = appHint,
+                maxPages = 5,
+                cutRegex = cutRegex,
+                endMarkers = endMarkers,
+                onProgress = onProgress,
+                stopBurst = stopBurst,
+                safetyCheck = { isEcommerceSafeToRead() }
+            )
+            val merged = ContentCleaner.mergeBodyAndOcr(cleanedDom, firstShot?.second.orEmpty(), appHint)
+            val bestTitle = ContentCleaner.pickBestTitle(mergedHeaders, merged, appHint)
+            val shotPaths = if (firstShot != null) listOf(firstShot.first.absolutePath) else emptyList()
+            return CapturedPage(bestTitle, merged, shotPaths)
         }
 
         /**

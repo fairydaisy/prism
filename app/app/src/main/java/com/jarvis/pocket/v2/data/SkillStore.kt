@@ -13,6 +13,29 @@ object SkillStore {
     private const val DIR = "skills"
     private const val EXT = ".skill"
 
+    val CORE_SKILL_IDS: LinkedHashSet<String> = linkedSetOf(
+        "promo_guard",
+        "story_audit",
+        "science_factcheck",
+        "rigorous_dissect",
+        "daily_reader",
+        "news_verify",
+        "atomic_card"
+    )
+
+    private val LEGACY_V1_SKILL_IDS: Set<String> = setOf(
+        "analyze_claims",
+        "audit_pitch",
+        "dissect_argument",
+        "rate_cognition",
+        "reframe_models",
+        "scan_fallacies",
+        "steelman_check",
+        "trace_argument",
+        "trace_persuasion",
+        "verdict_quick"
+    )
+
     private val _revision = MutableStateFlow(0L)
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
@@ -25,23 +48,53 @@ object SkillStore {
 
     private fun ensureSeeded(ctx: Context) {
         val d = dir(ctx)
-        val marker = File(d, ".seeded_v2_1")
+        val marker = File(d, ".seeded_v2_6")
         if (marker.exists()) return
         try {
+            val isUpgrade = d.listFiles()?.any { it.name.endsWith(EXT) } == true
+            val existingIds = (d.listFiles() ?: emptyArray())
+                .filter { it.name.endsWith(EXT) }
+                .map { it.name.removeSuffix(EXT) }
+            val existingEnabledCustom = if (isUpgrade) {
+                SettingsStore.enabledSkillIds(ctx, existingIds)
+                    .filter { it !in LEGACY_V1_SKILL_IDS && it !in CORE_SKILL_IDS && it != "analyze_universal" }
+                    .toSet()
+            } else {
+                emptySet()
+            }
+
+            // 清理 10 个旧版 V1 遗留技能，绝不触碰用户自建 custom_* 技能
+            for (legacyId in LEGACY_V1_SKILL_IDS) {
+                val lf = File(d, "$legacyId$EXT")
+                if (lf.exists()) lf.delete()
+            }
+
             val names = ctx.assets.list("skills") ?: return
             for (n in names) {
                 if (!n.endsWith(".json")) continue
                 val raw = ctx.assets.open("skills/$n").bufferedReader().use { it.readText() }
                 val parsed = SkillText.fromAssetJson(raw) ?: continue
-                // 默认激活「通用深度解析」作为首选默认技能
-                val s = if (parsed.id == "analyze_universal") parsed.copy(enabled = true)
-                else parsed.copy(enabled = false)
+                val isCore = parsed.id in CORE_SKILL_IDS
+                val s = parsed.copy(enabled = isCore)
                 val f = File(d, "${s.id}$EXT")
-                if (!f.exists()) f.writeText(SkillText.toText(s), Charsets.UTF_8)
+                // 7 大核心技能刷新为 V2.6 极简版；通用深度解析仅在不存在时写入
+                if (isCore || !f.exists()) {
+                    f.writeText(SkillText.toText(s), Charsets.UTF_8)
+                }
             }
-            if (SettingsStore.activeSkillId(ctx).isBlank()) {
-                val pref = if (File(d, "analyze_universal$EXT").exists()) "analyze_universal" else "dissect_argument"
-                SettingsStore.setActiveSkillId(ctx, pref)
+
+            val defaultPool = LinkedHashSet<String>()
+            defaultPool.addAll(CORE_SKILL_IDS.filter { File(d, "$it$EXT").exists() })
+            defaultPool.addAll(existingEnabledCustom.filter { File(d, "$it$EXT").exists() })
+            if (defaultPool.isNotEmpty()) {
+                SettingsStore.setEnabledSkillIds(ctx, defaultPool)
+            }
+
+            val curActive = SettingsStore.activeSkillId(ctx)
+            if (curActive.isBlank() || curActive in LEGACY_V1_SKILL_IDS || !File(d, "$curActive$EXT").exists()) {
+                val pref = if (File(d, "daily_reader$EXT").exists()) "daily_reader"
+                else defaultPool.firstOrNull().orEmpty()
+                if (pref.isNotBlank()) SettingsStore.setActiveSkillId(ctx, pref)
             }
             marker.writeText("1")
         } catch (_: Exception) {
@@ -61,9 +114,11 @@ object SkillStore {
             }
         }
         val enabledSet = SettingsStore.enabledSkillIds(ctx, rawList.map { it.id })
+        val coreOrder = CORE_SKILL_IDS.toList()
         return rawList.map { it.copy(enabled = it.id in enabledSet) }.sortedWith(
-            compareByDescending<Skill> { it.id == activeId }
-                .thenByDescending { it.id == "analyze_universal" }
+            compareByDescending<Skill> { it.enabled }
+                .thenBy { val idx = coreOrder.indexOf(it.id); if (idx >= 0) idx else 100 }
+                .thenByDescending { it.id == activeId }
                 .thenBy { it.name }
         )
     }

@@ -10,15 +10,46 @@ import org.junit.Test
 class RubricMathTest {
 
     @Test
-    fun defaultBalancedRubricProducesHigherFairScoreWithoutRedFlagDeduction() {
+    fun calibrateScoreIsMonotonicAndLiftsNormalContentFairly() {
+        assertEquals(0, RubricMath.calibrateScore(0))
+        assertEquals(35, RubricMath.calibrateScore(25))
+        assertEquals(59, RubricMath.calibrateScore(50))
+        assertEquals(72, RubricMath.calibrateScore(65))
+        assertEquals(77, RubricMath.calibrateScore(70))
+        assertEquals(81, RubricMath.calibrateScore(75))
+        assertEquals(89, RubricMath.calibrateScore(85))
+        assertEquals(96, RubricMath.calibrateScore(95))
+        assertEquals(100, RubricMath.calibrateScore(100))
+
+        var prev = -1
+        for (raw in 0..100) {
+            val cur = RubricMath.calibrateScore(raw)
+            assertTrue("monotonic failed at $raw: $prev -> $cur", cur >= prev)
+            prev = cur
+        }
+    }
+
+    @Test
+    fun allBuiltInRubricsDisableRedFlagDoublePenalty() {
+        val all = RubricPresets.all()
+        assertEquals(7, all.size)
+        for (r in all) {
+            assertEquals("rubric ${r.id} should have flagPenalty == 0", 0, r.flagPenalty)
+        }
+    }
+
+    @Test
+    fun defaultBalancedRubricCalibratesDimensionsAndTotalConsistently() {
         val rubric = RubricPresets.all().first { it.id == RubricPresets.ID_DAILY_BALANCED }
-        // 典型正常自媒体经验贴：68/72/65/60，以前旧版跳档容易压成垃圾食品，新版应落在 67 推荐档
+        // 典型正常自媒体经验贴：68/72/65/60 => 校准后 75/78/72/68 => 加权约 74 推荐档
         val card = JSONObject()
             .put("scores", JSONObject().put("I", 68).put("L", 72).put("U", 65).put("E", 60))
             .put("flags", JSONArray().put("绝对化断言").put("无源权威"))
 
         val eval = RubricMath.evaluate(card, rubric)
-        assertEquals(67, eval.total)
+        assertEquals(74, eval.total)
+        assertEquals(RubricMath.calibrateScore(68), eval.dimensionScores["I"])
+        assertEquals(RubricMath.calibrateScore(60), eval.dimensionScores["E"])
         assertEquals("推荐", eval.grade)
         assertEquals(TierTone.GOOD, eval.tierTone)
         assertEquals(2, eval.flags.size)
@@ -49,8 +80,8 @@ class RubricMathTest {
             .put("flags", JSONArray().put("过时API").put("缺少版本说明").put("第三条超上限"))
 
         val eval = RubricMath.evaluate(card, custom)
-        // raw = 90*0.5 + 80*0.3 + 85*0.2 = 45 + 24 + 17 = 86; penalty = 4 * min(3, 2) = 8 => 78
-        assertEquals(78, eval.total)
+        // 校准后: 90->92, 80->85, 85->89; weighted = 92*0.5 + 85*0.3 + 89*0.2 = 89.3 -> 89; penalty = 4 * min(3, 2) = 8 => 81
+        assertEquals(81, eval.total)
         assertEquals("可读", eval.grade)
         assertEquals(TierTone.GOOD, eval.tierTone)
     }

@@ -12,6 +12,7 @@ import com.jarvis.pocket.v2.data.PipelineHost
 import com.jarvis.pocket.v2.data.RubricStore
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.data.SkillStore
+import com.jarvis.pocket.v2.domain.importer.ConfigExportMode
 import com.jarvis.pocket.v2.domain.model.AnalysisRecord
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
@@ -582,9 +583,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportConfigTo(uri: Uri, includeSecrets: Boolean) {
+    fun importConfigJsonText(raw: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val json = PipelineHost.exportV2ConfigJson(ctx, includeSecrets)
+            val res = PipelineHost.importV1Json(ctx, raw)
+            if (res.isSuccess) showToast("导入成功：${res.getOrThrow()}")
+            else showToast(res.exceptionOrNull()?.message ?: "导入失败")
+        }
+    }
+
+    fun exportConfigTo(uri: Uri, includeSecrets: Boolean) {
+        exportConfigTo(
+            uri = uri,
+            mode = if (includeSecrets) ConfigExportMode.FULL_BACKUP else ConfigExportMode.CLEAN_TEMPLATE
+        )
+    }
+
+    fun exportConfigTo(uri: Uri, mode: ConfigExportMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = PipelineHost.exportV2ConfigJson(ctx, mode)
             val ok = runCatching {
                 ctx.contentResolver.openOutputStream(uri, "wt")?.use {
                     it.write(json.toByteArray(Charsets.UTF_8))
@@ -592,6 +608,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } != null
             }.getOrDefault(false)
             showToast(if (ok) "配置已导出" else "导出失败")
+        }
+    }
+
+    fun shareConfigJson(mode: ConfigExportMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = PipelineHost.exportV2ConfigJson(ctx, mode)
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.CHINA).format(java.util.Date())
+            val fileName = when (mode) {
+                ConfigExportMode.SHARE_WITH_API -> "prism-share-ready-$stamp.json"
+                ConfigExportMode.CLEAN_TEMPLATE -> "prism-template-$stamp.json"
+                ConfigExportMode.FULL_BACKUP -> "prism-backup-full-$stamp.json"
+            }
+            val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+            val out = java.io.File(dir, fileName)
+            val ok = runCatching {
+                out.writeText(json, Charsets.UTF_8)
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    ctx,
+                    "${ctx.packageName}.fileprovider",
+                    out
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, "分享棱镜配置包").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(chooser)
+            }.isSuccess
+            if (!ok) showToast("拉起分享失败，请改用保存到本地")
         }
     }
 

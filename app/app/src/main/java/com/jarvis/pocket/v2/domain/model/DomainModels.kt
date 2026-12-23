@@ -219,7 +219,7 @@ object ReadWhitelistDefaults {
             name = "浏览器",
             isImageApp = false,
             defaultEnabled = false,
-            note = "Chrome / Edge / 夸克 / vivo / Via 等",
+            note = "自动读全文 · Chrome/Edge/夸克等",
             isBrowser = true,
             aliasPkgs = listOf(
                 "com.microsoft.emmx",
@@ -242,17 +242,17 @@ object ReadWhitelistDefaults {
                 "com.duckduckgo.mobile.android"
             )
         ),
-        ReadAppRule("com.taobao.taobao", "淘宝", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.jingdong.app.mall", "京东", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.xunmeng.pinduoduo", "拼多多", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.shizhuang.duapp", "得物", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
-        ReadAppRule("com.iherb", "iHerb", isImageApp = false, defaultEnabled = false, note = "单屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.taobao.taobao", "淘宝", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.jingdong.app.mall", "京东", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.xunmeng.pinduoduo", "拼多多", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.shizhuang.duapp", "得物", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
+        ReadAppRule("com.iherb", "iHerb", isImageApp = false, defaultEnabled = false, note = "5屏图文 · 屏蔽订单支付", singleShotImage = true, isEcommerce = true),
         ReadAppRule(
             pkg = "com.amazon.mShop.android.shopping",
             name = "亚马逊",
             isImageApp = false,
             defaultEnabled = false,
-            note = "单屏图文 · 屏蔽订单支付",
+            note = "5屏图文 · 屏蔽订单支付",
             singleShotImage = true,
             isEcommerce = true,
             aliasPkgs = listOf("cn.amazon.mShop.android")

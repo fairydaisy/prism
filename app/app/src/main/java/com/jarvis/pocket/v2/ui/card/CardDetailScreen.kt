@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -461,9 +464,14 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
     val toneColor = tierToneColor(rec.tierTone)
     val dimNamesJson = rec.card.optJSONObject("dimensionNames")
     val rubricName = rec.card.optString("rubricName")
+    var expanded by remember(rec.id) { mutableStateOf(false) }
 
-    SurfaceCard {
-        Column(modifier = Modifier.padding(16.dp)) {
+    SurfaceCard(
+        modifier = if (rec.dimensionScores.isNotEmpty()) {
+            Modifier.clickable { expanded = !expanded }
+        } else Modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "${rec.total}",
@@ -477,9 +485,34 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
                 if (rubricName.isNotBlank()) {
                     Text(rubricName, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                 }
+                if (rec.dimensionScores.isNotEmpty()) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "收起维度" else "展开维度",
+                        tint = c.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            if (rec.dimensionScores.isNotEmpty()) {
+            if (rec.flags.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Flag, null, tint = c.flagText, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = rec.flags.joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.flagText
+                    )
+                }
+            }
+
+            if (expanded && rec.dimensionScores.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((k, v) in rec.dimensionScores) {
@@ -509,22 +542,6 @@ private fun ScoringSummaryBlock(rec: AnalysisRecord) {
                             )
                         }
                     }
-                }
-            }
-
-            if (rec.flags.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Flag, null, tint = c.flagText, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = rec.flags.joinToString(" · "),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.flagText
-                    )
                 }
             }
         }

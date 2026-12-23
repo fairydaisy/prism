@@ -19,6 +19,15 @@ import com.jarvis.pocket.v2.domain.verify.SearchConfig
 import com.jarvis.pocket.v2.domain.verify.SearchProviderKind
 import org.json.JSONObject
 
+enum class ConfigExportMode {
+    /** 亲友免配置分享包：保留模型 API Key，强制清空站点 Cookie 与个人笔记链接 */
+    SHARE_WITH_API,
+    /** 纯模板分享包：不含任何 API Key、Cookie 与个人隐私 */
+    CLEAN_TEMPLATE,
+    /** 本人换机全量备份：保留全部密钥与个人设置 */
+    FULL_BACKUP
+}
+
 data class ImportedV1Bundle(
     val presets: List<ModelPreset>,
     val currentPresetId: String,
@@ -50,6 +59,38 @@ data class ImportedV1Bundle(
  * 支持无缝迁移 API Key、Cookie、自动化、联网核查、视频解析、白名单、技能、评分方案与笔记联动。
  */
 object V1ConfigImporter {
+
+    fun looksLikeConfigJson(raw: String): Boolean {
+        val t = raw.trim()
+        if (!t.startsWith("{")) return false
+        return t.contains("\"dafeiyu-config") || t.contains("\"prism-config")
+    }
+
+    fun summarize(bundle: ImportedV1Bundle): String {
+        val apiNames = LinkedHashSet<String>()
+        bundle.unifiedProvider?.takeIf { it.isReady }?.let { apiNames.add(it.kind.label) }
+        bundle.presets.filter { it.apiKey.isNotBlank() }.forEach { apiNames.add(it.name.ifBlank { it.id }) }
+        val apiPart = if (apiNames.isNotEmpty()) {
+            "含模型 API（${apiNames.take(3).joinToString(" / ")}）"
+        } else {
+            "不含模型 API（纯模板）"
+        }
+        val hasCookies = bundle.zhihuCookie.isNotBlank() || bundle.xhsCookie.isNotBlank() || bundle.biliCookie.isNotBlank()
+        val hasNote = bundle.noteSync != null && bundle.noteSync.mode != NoteSyncMode.NONE &&
+            (bundle.noteSync.obsidianVault.isNotBlank() || bundle.noteSync.flomoUrl.isNotBlank() || bundle.noteSync.webhookUrl.isNotBlank())
+        val privacyPart = when {
+            hasCookies && hasNote -> "含站点 Cookie 与笔记配置"
+            hasCookies -> "含站点 Cookie"
+            hasNote -> "含个人笔记配置"
+            else -> "不含 Cookie 与个人笔记"
+        }
+        val parts = ArrayList<String>()
+        parts.add(apiPart)
+        if (bundle.skills.isNotEmpty()) parts.add("${bundle.skills.size} 个技能")
+        if (bundle.rubrics.isNotEmpty()) parts.add("${bundle.rubrics.size} 套评分")
+        parts.add(privacyPart)
+        return parts.joinToString(" · ")
+    }
 
     fun parse(rawJson: String): Result<ImportedV1Bundle> {
         return try {

@@ -2,6 +2,7 @@ package com.jarvis.pocket.v2.domain.scoring
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class TierTone(val key: String) {
@@ -50,8 +51,8 @@ data class ScoringRubric(
         )
         val DEFAULT_TIERS = listOf(
             ScoreTier(80, "精选", TierTone.EXCELLENT),
-            ScoreTier(65, "推荐", TierTone.GOOD),
-            ScoreTier(45, "速览", TierTone.NEUTRAL),
+            ScoreTier(68, "推荐", TierTone.GOOD),
+            ScoreTier(50, "速览", TierTone.NEUTRAL),
             ScoreTier(0, "低质", TierTone.LOW)
         )
     }
@@ -95,8 +96,8 @@ object RubricPresets {
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(80, "精选", TierTone.EXCELLENT),
-                ScoreTier(65, "推荐", TierTone.GOOD),
-                ScoreTier(45, "速览", TierTone.NEUTRAL),
+                ScoreTier(68, "推荐", TierTone.GOOD),
+                ScoreTier(50, "速览", TierTone.NEUTRAL),
                 ScoreTier(0, "低质", TierTone.LOW)
             ),
             builtIn = true
@@ -113,12 +114,12 @@ object RubricPresets {
                 RubricDimension("E", "认知层级", "具备边界意识、元认知与反例审视", 15)
             ),
             redFlagsEnabled = true,
-            flagPenalty = 2,
+            flagPenalty = 0,
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(78, "高营养", TierTone.EXCELLENT),
-                ScoreTier(62, "正餐", TierTone.GOOD),
-                ScoreTier(42, "快餐", TierTone.NEUTRAL),
+                ScoreTier(66, "正餐", TierTone.GOOD),
+                ScoreTier(50, "快餐", TierTone.NEUTRAL),
                 ScoreTier(0, "低质", TierTone.LOW)
             ),
             builtIn = true
@@ -135,12 +136,12 @@ object RubricPresets {
             ),
             redFlagsEnabled = true,
             redFlagList = listOf("隐蔽软广", "制造焦虑", "紧迫稀缺", "幸存者偏差", "绝对化断言", "信息不对称"),
-            flagPenalty = 3,
+            flagPenalty = 0,
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(78, "可信", TierTone.EXCELLENT),
-                ScoreTier(60, "参考", TierTone.GOOD),
-                ScoreTier(42, "存疑", TierTone.NEUTRAL),
+                ScoreTier(66, "参考", TierTone.GOOD),
+                ScoreTier(50, "存疑", TierTone.NEUTRAL),
                 ScoreTier(0, "高风险", TierTone.LOW)
             ),
             builtIn = true
@@ -157,12 +158,12 @@ object RubricPresets {
             ),
             redFlagsEnabled = true,
             redFlagList = listOf("编造痕迹", "时间线矛盾", "情绪煽动", "幸存者偏差", "单一视角", "绝对化断言"),
-            flagPenalty = 2,
+            flagPenalty = 0,
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(78, "较可信", TierTone.EXCELLENT),
-                ScoreTier(62, "待印证", TierTone.GOOD),
-                ScoreTier(44, "存疑", TierTone.NEUTRAL),
+                ScoreTier(66, "待印证", TierTone.GOOD),
+                ScoreTier(50, "存疑", TierTone.NEUTRAL),
                 ScoreTier(0, "偏编造", TierTone.LOW)
             ),
             builtIn = true
@@ -179,12 +180,12 @@ object RubricPresets {
             ),
             redFlagsEnabled = true,
             redFlagList = listOf("伪科学", "无源权威", "相关当因果", "夸大效果", "断章取义", "以偏概全"),
-            flagPenalty = 3,
+            flagPenalty = 0,
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(80, "严谨", TierTone.EXCELLENT),
-                ScoreTier(64, "基本靠谱", TierTone.GOOD),
-                ScoreTier(45, "需复核", TierTone.NEUTRAL),
+                ScoreTier(68, "基本靠谱", TierTone.GOOD),
+                ScoreTier(50, "需复核", TierTone.NEUTRAL),
                 ScoreTier(0, "失实风险", TierTone.LOW)
             ),
             builtIn = true
@@ -201,12 +202,12 @@ object RubricPresets {
             ),
             redFlagsEnabled = true,
             redFlagList = listOf("标题党", "二手洗稿", "情绪代替事实", "断章取义", "未证实传言"),
-            flagPenalty = 2,
+            flagPenalty = 0,
             flagCap = 3,
             tiers = listOf(
                 ScoreTier(78, "信源扎实", TierTone.EXCELLENT),
-                ScoreTier(62, "基本可靠", TierTone.GOOD),
-                ScoreTier(44, "二手待核", TierTone.NEUTRAL),
+                ScoreTier(66, "基本可靠", TierTone.GOOD),
+                ScoreTier(50, "二手待核", TierTone.NEUTRAL),
                 ScoreTier(0, "易误导", TierTone.LOW)
             ),
             builtIn = true
@@ -225,8 +226,8 @@ object RubricPresets {
             flagCap = 0,
             tiers = listOf(
                 ScoreTier(80, "珍藏", TierTone.EXCELLENT),
-                ScoreTier(65, "值得存", TierTone.GOOD),
-                ScoreTier(45, "备查", TierTone.NEUTRAL),
+                ScoreTier(68, "值得存", TierTone.GOOD),
+                ScoreTier(50, "备查", TierTone.NEUTRAL),
                 ScoreTier(0, "一般", TierTone.LOW)
             ),
             builtIn = true
@@ -337,6 +338,13 @@ object RubricJson {
 
 object RubricMath {
 
+    /** 温和保序非线性提分校准曲线：raw/100 的 0.75 次幂，抬高正常内容得分同时保留低质区分度。 */
+    fun calibrateScore(raw: Int): Int {
+        if (raw <= 0) return 0
+        if (raw >= 100) return 100
+        return (100.0 * (raw / 100.0).pow(0.75)).roundToInt().coerceIn(0, 100)
+    }
+
     fun buildPromptInstruction(rubric: ScoringRubric): String {
         val dimsSpec = rubric.dimensions.joinToString("，") { d ->
             val desc = if (d.description.isNotBlank()) "（${d.description}）" else ""
@@ -345,13 +353,13 @@ object RubricMath {
         val sb = StringBuilder()
         sb.append("\n\n【附加评分模块：").append(rubric.name).append("】\n")
         sb.append("请在 JSON 中额外输出 \"scores\":{").append(dimsSpec).append("}。\n")
-        sb.append("评分锚点校准（0-100 连续整数，严禁套用 0/25/50/75/100 跳档，必须严格依据原文可观察证据逐维独立打分以保证一致性）：\n")
-        sb.append("- 90–96：极少见的标杆级内容（一手数据/严密反例检验/可直接迁移的完整框架）；\n")
-        sb.append("- 78–89：高质量内容（论据扎实、结构清晰、信息增量显著）；\n")
-        sb.append("- 64–77：正常可读的经验贴/科普/讨论（表达完整、有一定参考价值，但缺乏深度验证或反例）；\n")
-        sb.append("- 46–63：泛泛而谈、逻辑跳跃或软广/情绪倾向较明显；\n")
-        sb.append("- 0–45：逻辑混乱、纯情绪宣泄、明显水文或失实风险极高。\n")
-        sb.append("不要为了显得严格而刻意压低分数，也不要输出单独的总分字段。")
+        sb.append("评分锚点校准（0-100 连续整数，严禁套用 0/25/50/75/100 跳档，按同平台/同体裁相对标准打分，不要拿学术论文门槛苛责日常经验贴或短评）：\n")
+        sb.append("- 92–97：极少见的标杆级佳作（一手数据/深度洞察/可直接复用框架）；\n")
+        sb.append("- 83–91：优质干货与高质量好文（信息增量大、逻辑清晰、值得收藏）；\n")
+        sb.append("- 74–82：正常可读的合格内容（表达完整、有一定参考或娱乐价值，同平台中上水平）；\n")
+        sb.append("- 56–73：略显单薄、逻辑偏弱或带一定营销/情绪倾向；\n")
+        sb.append("- 0–55：明显水文、纯情绪宣泄、硬广堆砌或严重失实。\n")
+        sb.append("按内容对普通读者的实际价值打分，避免批判人设导致的系统性压分，不要输出单独的总分字段。")
 
         if (rubric.redFlagsEnabled && rubric.redFlagList.isNotEmpty()) {
             sb.append("\n同时输出 \"flags\":[]（从 ")
@@ -395,8 +403,9 @@ object RubricMath {
             if (v < 0) v = src.optString(dim.key.lowercase()).trim().toIntOrNull() ?: -1
             if (v < 0) v = src.optInt(dim.name, -1)
             if (v in 0..100) {
-                out[dim.key] = v
-                cleanJson.put(dim.key, v)
+                val cal = calibrateScore(v)
+                out[dim.key] = cal
+                cleanJson.put(dim.key, cal)
             }
         }
         if (out.isNotEmpty()) card.put("scores", cleanJson)
