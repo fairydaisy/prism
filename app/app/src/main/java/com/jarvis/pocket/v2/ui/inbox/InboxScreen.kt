@@ -4,8 +4,14 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -32,7 +39,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Search
@@ -43,13 +49,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,20 +66,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
-import com.jarvis.pocket.v2.domain.scoring.TierTone
 import com.jarvis.pocket.v2.ui.AppUiState
 import com.jarvis.pocket.v2.ui.AppViewModel
+import com.jarvis.pocket.v2.ui.components.EditorialScoreColumn
+import com.jarvis.pocket.v2.ui.components.EditorialTabStrip
 import com.jarvis.pocket.v2.ui.components.EmptyPlaceholder
-import com.jarvis.pocket.v2.ui.components.ScoreBadge
 import com.jarvis.pocket.v2.ui.components.StatusDotBar
 import com.jarvis.pocket.v2.ui.theme.JarvisTheme
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -104,7 +112,7 @@ fun InboxScreen(
     }
 
     val scoringEnabled = ui.scoringState.enabled
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 }) // 0 全部 / 1 收藏（高分精选自动点亮）
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
 
     val modelReady = ui.effectiveMainReady
@@ -113,11 +121,11 @@ fun InboxScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 极简顶栏 + 无人驾驶/手动驾驶一键胶囊开关
+            // 极简画廊顶栏：大号标题 + 克制文字式驾驶模式切换 + 搜索
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+                    .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -128,38 +136,33 @@ fun InboxScreen(
                 )
                 if (ui.busyIngest) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                         color = c.accent
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                 }
-                Surface(
-                    onClick = { vm.toggleAutopilot(!autopilotOn) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (autopilotOn) c.accentSoft else c.card,
-                    border = BorderStroke(1.dp, if (autopilotOn) c.accent else c.hairline)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { vm.toggleAutopilot(!autopilotOn) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (autopilotOn) Icons.Rounded.AutoAwesome else Icons.Rounded.TouchApp,
-                            contentDescription = null,
-                            tint = if (autopilotOn) c.accent else c.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (autopilotOn) "无人驾驶" else "手动",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = if (autopilotOn) c.accent else c.textSecondary
-                        )
-                    }
+                    Icon(
+                        imageVector = if (autopilotOn) Icons.Rounded.AutoAwesome else Icons.Rounded.TouchApp,
+                        contentDescription = null,
+                        tint = if (autopilotOn) c.accent else c.textMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (autopilotOn) "无人驾驶" else "手动",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (autopilotOn) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (autopilotOn) c.accent else c.textSecondary
+                    )
                 }
-                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     searchOpen = !searchOpen
                     if (!searchOpen) {
@@ -177,23 +180,27 @@ fun InboxScreen(
                 }
             }
 
-            AnimatedVisibility(visible = searchOpen) {
+            AnimatedVisibility(
+                visible = searchOpen,
+                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("全文搜索标题、结论或正文", style = MaterialTheme.typography.bodyMedium) },
+                        placeholder = { Text("搜索标题、结论或正文", style = MaterialTheme.typography.bodyMedium) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
                     )
                     if (ui.filterApps.isNotEmpty() || ui.filterCategories.isNotEmpty()) {
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(ui.filterApps, key = { "app_$it" }) { app ->
                                 FilterChip(
@@ -214,29 +221,17 @@ fun InboxScreen(
                 }
             }
 
-            // 筛选胶囊条（与下方 HorizontalPager 双向联动，支持左右滑动切换）
+            // 杂志下划线标签栏（与 HorizontalPager 双向联动）
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom
             ) {
-                FilterChip(
-                    selected = pagerState.currentPage == 0,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    label = { Text("全部") }
+                EditorialTabStrip(
+                    tabs = listOf("全部", "收藏"),
+                    selectedIndex = pagerState.currentPage,
+                    onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    modifier = Modifier.weight(1f)
                 )
-                FilterChip(
-                    selected = pagerState.currentPage == 1,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    label = { Text("收藏") }
-                )
-                Spacer(Modifier.weight(1f))
-                if (ui.items.isEmpty()) {
-                    TextButton(onClick = onOpenDemo) {
-                        Text("示例卡片", color = c.accent, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
             }
 
             if (showDots) {
@@ -249,13 +244,15 @@ fun InboxScreen(
                     onFixOrb = {
                         if (ui.orbPermitted) vm.toggleOrbService() else onGoSettings()
                     },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
 
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) { page ->
                 val searchActive = searchOpen && (query.isNotBlank() || selectedApp.isNotBlank() || selectedCategory.isNotBlank())
                 val baseList = if (searchActive) (ui.searchResults ?: emptyList()) else ui.items
@@ -270,17 +267,26 @@ fun InboxScreen(
                         page == 1 -> "暂无收藏"
                         else -> "收件箱为空"
                     }
-                    EmptyPlaceholder(
-                        icon = Icons.Rounded.Inbox,
-                        title = emptyTitle,
-                        subtitle = if (searchActive) "换个关键词或筛选条件试试" else "点击右下角 + 添加，或在其他应用分享到这里",
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        EmptyPlaceholder(
+                            icon = Icons.Rounded.Inbox,
+                            title = emptyTitle,
+                            subtitle = if (searchActive) "换个关键词或筛选条件试试" else "点右下角 + 添加，或从其他应用分享进来"
+                        )
+                        if (ui.items.isEmpty() && !searchActive) {
+                            TextButton(onClick = onOpenDemo) {
+                                Text("浏览示例卡片", color = c.accent, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
                     ) {
                         for ((dayLabel, dayItems) in pageGrouped) {
                             item(key = "day_${page}_$dayLabel") {
@@ -288,16 +294,23 @@ fun InboxScreen(
                                     text = dayLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = c.textMuted,
-                                    modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp)
+                                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 4.dp)
                                 )
                             }
-                            items(dayItems, key = { "${page}_${it.id}" }) { item ->
-                                FeedCardItem(
+                            itemsIndexed(dayItems, key = { _, it -> "${page}_${it.id}" }) { idx, item ->
+                                EditorialFeedRow(
                                     item = item,
                                     showScoring = scoringEnabled,
                                     onClick = { onOpenCard(item.id) },
                                     onLongClick = { deleteCandidate = item }
                                 )
+                                if (idx < dayItems.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = c.hairline,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -310,6 +323,7 @@ fun InboxScreen(
             shape = CircleShape,
             containerColor = c.accent,
             contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = 20.dp)
@@ -384,9 +398,12 @@ fun InboxScreen(
 
 private fun AppUiState.orbReadySafe(): Boolean = orbRunning
 
+/**
+ * 画廊编辑风目录行：去框套框，高留白 + 发丝分隔线 + 右侧等宽大数字评分。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FeedCardItem(
+private fun EditorialFeedRow(
     item: ArchiveItem,
     showScoring: Boolean,
     onClick: () -> Unit,
@@ -397,15 +414,14 @@ private fun FeedCardItem(
         SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(item.createdAt))
     }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
-        color = c.card,
-        border = BorderStroke(0.5.dp, c.hairline)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = item.title.ifBlank { "无标题内容" },
@@ -416,12 +432,12 @@ private fun FeedCardItem(
                     modifier = Modifier.weight(1f)
                 )
                 if (item.fav) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Rounded.Bookmark,
                         contentDescription = null,
                         tint = c.accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -437,28 +453,11 @@ private fun FeedCardItem(
                 )
             }
 
-            if (showScoring && item.latestFlags.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Flag,
-                        contentDescription = null,
-                        tint = c.flagText,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = item.latestFlags.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.flagText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
                     text = buildString {
                         append(item.appName.ifBlank { "分享" })
@@ -467,12 +466,28 @@ private fun FeedCardItem(
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = c.textMuted,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1
                 )
-                if (showScoring && item.latestTotal >= 0) {
-                    ScoreBadge(item.latestTotal, item.latestGrade, item.latestTone)
+                if (showScoring && item.latestFlags.isNotEmpty()) {
+                    Text(
+                        text = item.latestFlags.first(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.flagText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+
+        if (showScoring && item.latestTotal >= 0) {
+            Spacer(Modifier.width(16.dp))
+            EditorialScoreColumn(
+                score = item.latestTotal,
+                grade = item.latestGrade,
+                tone = item.latestTone,
+                modifier = Modifier.padding(top = 2.dp)
+            )
         }
     }
 }
@@ -506,7 +521,7 @@ private fun FeedInputSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = c.card
+        containerColor = c.canvas
     ) {
         Column(
             modifier = Modifier
@@ -540,16 +555,16 @@ private fun FeedInputSheet(
                 placeholder = { Text("粘贴文章链接或正文") },
                 minLines = 4,
                 maxLines = 8,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = { imagePicker.launch("image/*") },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Rounded.Image, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -558,7 +573,7 @@ private fun FeedInputSheet(
                 OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("text/*", "application/json")) },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Rounded.Description, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -568,9 +583,9 @@ private fun FeedInputSheet(
                     onClick = { if (text.isNotBlank()) onSubmitText(text, selectedSkillId) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("开始分析")
+                    Text("分析")
                 }
             }
         }

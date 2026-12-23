@@ -8,6 +8,7 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.NoteSyncMode
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.ScrollDepthPreset
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderKind
 import com.jarvis.pocket.v2.domain.model.VideoAudioMode
@@ -181,8 +182,10 @@ object SettingsStore {
     // ---------- 多选启用集合（智能匹配候选池） ----------
 
     fun enabledSkillIds(ctx: Context, allIds: Collection<String>): Set<String> {
+        val core7 = allIds.filter { it in SkillStore.CORE_SKILL_IDS }.toSet()
+        val fallback = core7.ifEmpty { allIds.toSet() }
         val raw = sp(ctx).getString("enabled_skill_ids_json", null)
-        if (raw.isNullOrBlank()) return allIds.toSet()
+        if (raw.isNullOrBlank()) return fallback
         return try {
             val arr = JSONArray(raw)
             val parsed = LinkedHashSet<String>()
@@ -190,9 +193,9 @@ object SettingsStore {
                 val id = arr.optString(i).trim()
                 if (id.isNotBlank() && id in allIds) parsed.add(id)
             }
-            if (parsed.isEmpty()) allIds.toSet() else parsed
+            if (parsed.isEmpty()) fallback else parsed
         } catch (_: Exception) {
-            allIds.toSet()
+            fallback
         }
     }
 
@@ -228,6 +231,18 @@ object SettingsStore {
 
     fun setAutoCleanImages(ctx: Context, enabled: Boolean) {
         sp(ctx).edit().putBoolean("auto_clean_images", enabled).apply()
+        bump()
+    }
+
+    // ---------- 自动滚屏深度上限 ----------
+
+    fun scrollDepth(ctx: Context): ScrollDepthPreset {
+        val raw = sp(ctx).getString("scroll_depth_preset", ScrollDepthPreset.STANDARD.name)
+        return runCatching { ScrollDepthPreset.valueOf(raw ?: "") }.getOrDefault(ScrollDepthPreset.STANDARD)
+    }
+
+    fun setScrollDepth(ctx: Context, preset: ScrollDepthPreset) {
+        sp(ctx).edit().putString("scroll_depth_preset", preset.name).apply()
         bump()
     }
 
@@ -325,15 +340,33 @@ object SettingsStore {
 
     // ---------- 自动化 & 无人驾驶预设 ----------
 
+    fun ensureV26DefaultsMigrated(ctx: Context) {
+        val p = sp(ctx)
+        if (p.getBoolean("migrated_v2_6_defaults", false)) return
+        p.edit()
+            .putBoolean("auto_pilot", true)
+            .putBoolean("auto_orb_on_launch", true)
+            .putBoolean("auto_read_on_launch", true)
+            .putBoolean("auto_select_skill", true)
+            .putBoolean("auto_select_rubric", true)
+            .putBoolean("auto_fact_check", true)
+            .putBoolean("auto_read", false)
+            .putBoolean("scoring_plugin_enabled", true)
+            .putBoolean("migrated_v2_6_defaults", true)
+            .apply()
+        bump()
+    }
+
     fun automation(ctx: Context): AutomationConfig {
+        ensureV26DefaultsMigrated(ctx)
         val p = sp(ctx)
         return AutomationConfig(
-            autopilotEnabled = p.getBoolean("auto_pilot", false),
+            autopilotEnabled = p.getBoolean("auto_pilot", true),
             autoOrbOnLaunch = p.getBoolean("auto_orb_on_launch", true),
-            autoReadOnLaunch = p.getBoolean("auto_read_on_launch", false),
-            autoSelectSkill = p.getBoolean("auto_select_skill", false),
-            autoSelectRubric = p.getBoolean("auto_select_rubric", false),
-            autoFactCheck = p.getBoolean("auto_fact_check", false)
+            autoReadOnLaunch = p.getBoolean("auto_read_on_launch", true),
+            autoSelectSkill = p.getBoolean("auto_select_skill", true),
+            autoSelectRubric = p.getBoolean("auto_select_rubric", true),
+            autoFactCheck = p.getBoolean("auto_fact_check", true)
         )
     }
 

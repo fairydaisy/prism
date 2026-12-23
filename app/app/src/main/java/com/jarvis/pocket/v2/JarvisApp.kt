@@ -21,6 +21,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Logx.init(this)
+        SettingsStore.ensureV26DefaultsMigrated(this)
         bgInit.execute { MediaFiles.cleanupUnreferenced(this, 7) }
 
         var activeCount = 0

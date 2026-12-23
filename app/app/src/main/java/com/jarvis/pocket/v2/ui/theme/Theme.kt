@@ -40,34 +40,39 @@ data class JarvisExtendedColors(
     val flagText: Color
 )
 
+/**
+ * 极简画廊编辑风（Gallery Editorial）：
+ * 浅色使用纯粹画廊白底 + 柔和雪花石膏分组面；深色使用深邃画廊墨底；
+ * 棱镜蓝紫 #4F5BD5 保持低频克制点缀，文字层级 meet WCAG AA 4.5:1。
+ */
 private val LightExtended = JarvisExtendedColors(
-    canvas = Color(0xFFF7F8FA),
-    card = Color(0xFFFFFFFF),
-    cardMuted = Color(0xFFF0F2F7),
-    hairline = Color(0xFFE6E8EE),
-    textPrimary = Color(0xFF14171F),
-    textSecondary = Color(0xFF5D6475),
-    textMuted = Color(0xFF8D95A5),
+    canvas = Color(0xFFFFFFFF),
+    card = Color(0xFFF6F7F9),
+    cardMuted = Color(0xFFECEEF3),
+    hairline = Color(0xFFE5E7EB),
+    textPrimary = Color(0xFF111318),
+    textSecondary = Color(0xFF4B5563),
+    textMuted = Color(0xFF737C8C),
     accent = Color(0xFF4F5BD5),
     accentSoft = Color(0x144F5BD5),
-    toneExcellent = Color(0xFF16A34A),
-    toneGood = Color(0xFF2563EB),
-    toneNeutral = Color(0xFFD97706),
-    toneLow = Color(0xFFDC2626),
-    flagBg = Color(0x14D97706),
+    toneExcellent = Color(0xFF15803D),
+    toneGood = Color(0xFF1D4ED8),
+    toneNeutral = Color(0xFFB45309),
+    toneLow = Color(0xFFB91C1C),
+    flagBg = Color(0x14B45309),
     flagText = Color(0xFFB45309)
 )
 
 private val DarkExtended = JarvisExtendedColors(
-    canvas = Color(0xFF0E1117),
-    card = Color(0xFF161B24),
-    cardMuted = Color(0xFF1E2532),
-    hairline = Color(0xFF262E3D),
-    textPrimary = Color(0xFFECEFF5),
-    textSecondary = Color(0xFF9BA4B5),
-    textMuted = Color(0xFF6B7487),
-    accent = Color(0xFF7C8BFF),
-    accentSoft = Color(0x247C8BFF),
+    canvas = Color(0xFF0C0E13),
+    card = Color(0xFF141821),
+    cardMuted = Color(0xFF1D2330),
+    hairline = Color(0xFF232A38),
+    textPrimary = Color(0xFFF3F4F6),
+    textSecondary = Color(0xFFA0A9B8),
+    textMuted = Color(0xFF7A8396),
+    accent = Color(0xFF818CF8),
+    accentSoft = Color(0x22818CF8),
     toneExcellent = Color(0xFF34D399),
     toneGood = Color(0xFF60A5FA),
     toneNeutral = Color(0xFFFBBF24),
@@ -96,7 +101,7 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkExtended.accent,
-    onPrimary = Color(0xFF0E1117),
+    onPrimary = Color(0xFF0C0E13),
     primaryContainer = DarkExtended.accentSoft,
     onPrimaryContainer = DarkExtended.accent,
     background = DarkExtended.canvas,
@@ -110,22 +115,30 @@ private val DarkColorScheme = darkColorScheme(
     error = DarkExtended.toneLow
 )
 
+/**
+ * 严格三阶正文排版 + 建筑感主标题（headlineMedium）+ 等宽数字 tabular-nums：
+ * - Tier 1 (titleLarge / titleMedium): 16.5sp SemiBold
+ * - Tier 2 (bodyLarge / bodyMedium): 15sp Normal (舒适行距 24sp)
+ * - Tier 3 (labelMedium / labelSmall): 13sp Medium (tnum)
+ */
 private val JarvisTypography = Typography(
     headlineMedium = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.3).sp
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp
     ),
     titleLarge = TextStyle(
-        fontSize = 18.sp,
-        lineHeight = 25.sp,
-        fontWeight = FontWeight.SemiBold
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.Medium
+        fontSize = 16.5.sp,
+        lineHeight = 23.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp
     ),
     bodyLarge = TextStyle(
         fontSize = 15.sp,
@@ -133,27 +146,29 @@ private val JarvisTypography = Typography(
         fontWeight = FontWeight.Normal
     ),
     bodyMedium = TextStyle(
-        fontSize = 13.5.sp,
-        lineHeight = 20.sp,
+        fontSize = 14.5.sp,
+        lineHeight = 22.sp,
         fontWeight = FontWeight.Normal
     ),
     labelMedium = TextStyle(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.Medium
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
     )
 )
 
 private val JarvisShapes = Shapes(
     small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(20.dp)
 )
 
 object JarvisTheme {

@@ -254,6 +254,22 @@ class AppDatabase private constructor(ctx: Context) :
         bump()
     }
 
+    fun findAnalysisCard(analysisId: Long): JSONObject? {
+        return readableDatabase.rawQuery(
+            "SELECT cardJson FROM analyses WHERE id = ? LIMIT 1",
+            arrayOf(analysisId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            runCatching { JSONObject(c.getString(0) ?: "{}") }.getOrNull()
+        }
+    }
+
+    fun updateAnalysisCard(analysisId: Long, cardJson: String) {
+        val cv = ContentValues().apply { put("cardJson", cardJson) }
+        writableDatabase.update("analyses", cv, "id = ?", arrayOf(analysisId.toString()))
+        bump()
+    }
+
     fun setFav(itemId: Long, fav: Boolean) {
         writableDatabase.execSQL(
             "UPDATE items SET fav = ? WHERE id = ?",

@@ -3,6 +3,7 @@ package com.jarvis.pocket.v2.data
 import android.content.Context
 import com.jarvis.pocket.v2.domain.dedupe.DedupeCandidate
 import com.jarvis.pocket.v2.domain.importer.ImportedV1Bundle
+import com.jarvis.pocket.v2.domain.importer.ConfigExportMode
 import com.jarvis.pocket.v2.domain.importer.V1ConfigImporter
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
@@ -73,6 +74,8 @@ object PipelineHost {
             override fun recentCandidates(sinceMs: Long): List<DedupeCandidate> = db.recentDedupeCandidates(sinceMs)
             override fun findItem(itemId: Long): ArchiveItem? = db.findItem(itemId)
             override fun latestCard(itemId: Long): JSONObject? = db.latestCard(itemId)
+            override fun findAnalysisCard(analysisId: Long): JSONObject? = db.findAnalysisCard(analysisId)
+            override fun updateAnalysisCard(analysisId: Long, cardJson: String) = db.updateAnalysisCard(analysisId, cardJson)
             override fun saveItem(
                 appName: String,
                 title: String,
@@ -254,6 +257,7 @@ object PipelineHost {
             summary.add("统一模型 (${merged.kind.label})")
         }
         b.autoCleanImages?.let { SettingsStore.setAutoCleanImages(ctx, it) }
+        b.scrollDepth?.let { SettingsStore.setScrollDepth(ctx, it) }
         b.scoringPluginEnabled?.let { RubricStore.setPluginEnabled(ctx, it) }
         if (b.activeRubricId.isNotBlank()) RubricStore.setActiveRubric(ctx, b.activeRubricId)
         return Result.success(summary.joinToString(" · ").ifBlank { "配置已导入" })
@@ -272,7 +276,15 @@ object PipelineHost {
         return sb.toString()
     }
 
-    fun exportV2ConfigJson(ctx: Context, includeSecrets: Boolean): String {
+    fun exportV2ConfigJson(ctx: Context, includeSecrets: Boolean): String =
+        exportV2ConfigJson(
+            ctx = ctx,
+            mode = if (includeSecrets) ConfigExportMode.FULL_BACKUP else ConfigExportMode.CLEAN_TEMPLATE
+        )
+
+    fun exportV2ConfigJson(ctx: Context, mode: ConfigExportMode): String {
+        val includeApiKeys = mode == ConfigExportMode.SHARE_WITH_API || mode == ConfigExportMode.FULL_BACKUP
+        val includePersonal = mode == ConfigExportMode.FULL_BACKUP
         val root = JSONObject().put("schema", "dafeiyu-config/1").put("v2", true)
         val presets = JSONArray()
         for (p in SettingsStore.presets(ctx)) {
@@ -281,7 +293,7 @@ object PipelineHost {
                     .put("id", p.id)
                     .put("name", p.name)
                     .put("baseUrl", p.baseUrl)
-                    .put("apiKey", if (includeSecrets) p.apiKey else "")
+                    .put("apiKey", if (includeApiKeys) p.apiKey else "")
                     .put("model", p.model)
             )
         }
@@ -292,16 +304,16 @@ object PipelineHost {
             "vision", JSONObject()
                 .put("kind", v.kind.name)
                 .put("baseUrl", v.baseUrl)
-                .put("apiKey", if (includeSecrets) v.apiKey else "")
+                .put("apiKey", if (includeApiKeys) v.apiKey else "")
                 .put("model", v.model)
                 .put("reuseMain", false)
         )
         root.put(
             "resolve", JSONObject()
-                .put("endpoint", SettingsStore.parseEndpoint(ctx))
-                .put("zhihuCookie", if (includeSecrets) SettingsStore.zhihuCookie(ctx) else "")
-                .put("xhsCookie", if (includeSecrets) SettingsStore.xhsCookie(ctx) else "")
-                .put("biliCookie", if (includeSecrets) SettingsStore.biliCookie(ctx) else "")
+                .put("endpoint", if (includePersonal) SettingsStore.parseEndpoint(ctx) else "")
+                .put("zhihuCookie", if (includePersonal) SettingsStore.zhihuCookie(ctx) else "")
+                .put("xhsCookie", if (includePersonal) SettingsStore.xhsCookie(ctx) else "")
+                .put("biliCookie", if (includePersonal) SettingsStore.biliCookie(ctx) else "")
         )
         val auto = SettingsStore.automation(ctx)
         root.put(
@@ -318,7 +330,7 @@ object PipelineHost {
             "search", JSONObject()
                 .put("kind", sr.kind.name)
                 .put("baseUrl", sr.baseUrl)
-                .put("apiKey", if (includeSecrets) sr.apiKey else "")
+                .put("apiKey", if (includeApiKeys) sr.apiKey else "")
                 .put("autoFactCheck", sr.autoFactCheck)
         )
         val vc = SettingsStore.videoConfig(ctx)
@@ -326,7 +338,7 @@ object PipelineHost {
             "video", JSONObject()
                 .put("mode", vc.mode.name)
                 .put("baseUrl", vc.baseUrl)
-                .put("apiKey", if (includeSecrets) vc.apiKey else "")
+                .put("apiKey", if (includeApiKeys) vc.apiKey else "")
                 .put("model", vc.model)
         )
         val wlObj = JSONObject()
@@ -335,14 +347,25 @@ object PipelineHost {
 
         val ns = SettingsStore.noteSync(ctx)
         root.put(
-            "noteSync", JSONObject()
-                .put("mode", ns.mode.name)
-                .put("obsidianVault", ns.obsidianVault)
-                .put("obsidianFolder", ns.obsidianFolder)
-                .put("flomoUrl", if (includeSecrets) ns.flomoUrl else "")
-                .put("webhookUrl", ns.webhookUrl)
-                .put("webhookToken", if (includeSecrets) ns.webhookToken else "")
-                .put("autoHigh", ns.autoHigh)
+            "noteSync", if (includePersonal) {
+                JSONObject()
+                    .put("mode", ns.mode.name)
+                    .put("obsidianVault", ns.obsidianVault)
+                    .put("obsidianFolder", ns.obsidianFolder)
+                    .put("flomoUrl", ns.flomoUrl)
+                    .put("webhookUrl", ns.webhookUrl)
+                    .put("webhookToken", ns.webhookToken)
+                    .put("autoHigh", ns.autoHigh)
+            } else {
+                JSONObject()
+                    .put("mode", "NONE")
+                    .put("obsidianVault", "")
+                    .put("obsidianFolder", "棱镜")
+                    .put("flomoUrl", "")
+                    .put("webhookUrl", "")
+                    .put("webhookToken", "")
+                    .put("autoHigh", false)
+            }
         )
 
         val allSkills = SkillStore.all(ctx)
@@ -376,11 +399,12 @@ object PipelineHost {
         root.put(
             "unifiedProvider", JSONObject()
                 .put("kind", unified.kind.name)
-                .put("apiKey", if (includeSecrets) unified.apiKey else "")
+                .put("apiKey", if (includeApiKeys) unified.apiKey else "")
                 .put("textModel", unified.textModel)
                 .put("visionModel", unified.visionModel)
         )
         root.put("autoCleanImages", SettingsStore.isAutoCleanImages(ctx))
+        root.put("scrollDepth", SettingsStore.scrollDepth(ctx).name)
         root.put("orbStyle", SettingsStore.orbAppearance(ctx).name)
         root.put("autoRead", SettingsStore.isAutoReadEnabled(ctx))
         return root.toString(2)

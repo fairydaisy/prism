@@ -149,4 +149,39 @@ class VisionAndImporterTest {
         assertEquals(setOf("daily_balanced", "anti_hype"), b.enabledRubricIds)
         assertEquals(false, b.autoCleanImages)
     }
+
+    @Test
+    fun looksLikeConfigJsonAndSummarizeHandleShareVsTemplateBundles() {
+        val shareJson = """
+            {
+              "schema": "dafeiyu-config/1",
+              "v2": true,
+              "presets": [{"id":"deepseek","name":"DeepSeek","baseUrl":"https://api.deepseek.com/v1","apiKey":"sk-share","model":"deepseek-chat"}],
+              "resolve": {"endpoint":"","zhihuCookie":"","xhsCookie":"","biliCookie":""},
+              "noteSync": {"mode":"NONE"},
+              "skills": [{"id":"daily_reader","text":"名称: 日常阅读透视\n说明: 测试\n启用: 是\n\n[系统提示]\n分析"}],
+              "rubrics": []
+            }
+        """.trimIndent()
+        assertTrue(V1ConfigImporter.looksLikeConfigJson(shareJson))
+        assertFalse(V1ConfigImporter.looksLikeConfigJson("普通分享文本 https://www.zhihu.com/question/1"))
+        val shareSummary = V1ConfigImporter.summarize(V1ConfigImporter.parse(shareJson).getOrThrow())
+        assertTrue(shareSummary.contains("含模型 API"))
+        assertTrue(shareSummary.contains("DeepSeek"))
+        assertTrue(shareSummary.contains("1 个技能"))
+        assertTrue(shareSummary.contains("不含 Cookie 与个人笔记"))
+
+        val templateJson = """
+            {
+              "schema": "dafeiyu-config/1",
+              "v2": true,
+              "presets": [{"id":"deepseek","name":"DeepSeek","baseUrl":"https://api.deepseek.com/v1","apiKey":"","model":"deepseek-chat"}],
+              "resolve": {"endpoint":"","zhihuCookie":"","xhsCookie":"","biliCookie":""},
+              "noteSync": {"mode":"NONE"}
+            }
+        """.trimIndent()
+        val tplSummary = V1ConfigImporter.summarize(V1ConfigImporter.parse(templateJson).getOrThrow())
+        assertTrue(tplSummary.contains("不含模型 API"))
+        assertTrue(tplSummary.contains("不含 Cookie 与个人笔记"))
+    }
 }

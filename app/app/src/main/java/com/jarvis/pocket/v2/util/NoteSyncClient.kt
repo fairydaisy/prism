@@ -62,6 +62,26 @@ object NoteSyncClient {
             }
             val action = rec.card.optString("action").trim()
             if (action.isNotBlank()) sb.append("## 行动建议\n\n").append(action).append("\n\n")
+            val deepSecs = rec.card.optJSONObject("deepSections")
+            if (deepSecs != null && deepSecs.length() > 0) {
+                sb.append("## 深度全貌\n\n")
+                val dit = deepSecs.keys()
+                while (dit.hasNext()) {
+                    val dk = dit.next()
+                    val dv = deepSecs.optString(dk).trim()
+                    if (dv.isNotBlank() && dv != "null") {
+                        sb.append("### ").append(dk).append("\n\n").append(dv).append("\n\n")
+                    }
+                }
+                val dqs = rec.card.optJSONArray("deepQuestions")
+                if (dqs != null && dqs.length() > 0) {
+                    sb.append("### 延伸追问\n\n")
+                    for (i in 0 until dqs.length()) {
+                        sb.append("- ").append(dqs.optString(i)).append('\n')
+                    }
+                    sb.append('\n')
+                }
+            }
         }
         val clean = item.formattedText.ifBlank { item.cleanText }
         if (clean.isNotBlank()) {

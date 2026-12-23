@@ -12,9 +12,10 @@ description: >-
 ## Prerequisites
 - Always run ADB commands with `BypassSandbox: true` (USB daemon access) and set workspace temp dirs first:
   ```powershell
-  $env:TEMP = 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp'
+  $root = (Get-Location).Path
+  $env:TEMP = "$root\tmp"
   $env:TMP = $env:TEMP
-  $adb = 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\toolchain\android-sdk\platform-tools\adb.exe'
+  $adb = "$root\toolchain\android-sdk\platform-tools\adb.exe"
   ```
 - Confirm device connection: `& $adb devices`
 
@@ -22,7 +23,7 @@ description: >-
 - **Never uninstall or wipe app data** (preserves V1 `com.jarvis.pocket` and V2 `com.jarvis.pocket.v2` user keys/history).
 - Install the **exact versioned** arm64 debug APK in-place (avoid `*` wildcard when multiple versions coexist in `dist\`):
   ```powershell
-  & $adb install -r 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\dist\jarvis-pocket-<versionName>-arm64-debug.apk'
+  & $adb install -r "$root\dist\jarvis-pocket-<versionName>-arm64-debug.apk"
   ```
 - Optional one-time permission grant (enables auto-enabling Accessibility on app launch / Autopilot on vivo OriginOS):
   ```powershell
@@ -36,9 +37,9 @@ description: >-
 - Always stage through `/sdcard/` and workspace `tmp\`:
   ```powershell
   & $adb shell screencap -p /sdcard/v2_cap.png
-  & $adb pull /sdcard/v2_cap.png 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\v2_cap.png'
+  & $adb pull /sdcard/v2_cap.png "$root\tmp\v2_cap.png"
   & $adb shell rm /sdcard/v2_cap.png
-  Copy-Item 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\v2_cap.png' '<Artifact Directory>\v2_cap.png' -Force
+  Copy-Item "$root\tmp\v2_cap.png" '<Artifact Directory>\v2_cap.png' -Force
   ```
 - **Visual & privacy verification**: immediately inspect every captured PNG with `read_file` before referencing or embedding it. If the user switched to another app (e.g., WeChat), delete the PNG from both `tmp\` and `<Artifact Directory>` and wait for the user before retrying.
 - **Foreground guard before multi-tap batches**: before sending chained `input tap`/`swipe` commands, verify `com.jarvis.pocket.v2` is still the focused app (e.g. `& $adb shell dumpsys window | Select-String 'mCurrentFocus'`) so taps are never sent into another app if the user switched away.
@@ -48,7 +49,7 @@ description: >-
 - Dump and pull UI XML to `tmp\window_dump.xml`:
   ```powershell
   & $adb shell uiautomator dump /sdcard/window_dump.xml
-  & $adb pull /sdcard/window_dump.xml 'c:\Users\86186\Desktop\deepseek工作区\贾维斯\tmp\window_dump.xml'
+  & $adb pull /sdcard/window_dump.xml "$root\tmp\window_dump.xml"
   ```
 - In PowerShell, hyphenated XML attributes like `content-desc` **must** use `$node.GetAttribute('content-desc')` instead of property syntax.
 - To verify `HorizontalPager` swipe tabs (Inbox / Studio) on 1080px-width phones, use:

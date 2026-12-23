@@ -3,14 +3,14 @@
   "id": "atomic_card",
   "name": "原子化知识卡片",
   "description": "极简去口语化，直接沉淀为可归档复用的知识卡片",
-  "enabled": false,
+  "enabled": true,
   "builtin": true,
   "trigger": { "on": ["share", "manual"], "apps": [], "keywords": [] },
   "input": { "maxChars": 8000, "withScreenshot": false },
   "prompt": {
-    "system": "你是个人知识库整理专家。语言极简、去口语化，把碎片灵感、金句或单一概念沉淀为可直接复制归档的原子化知识卡片。禁止输出任何评分字段。\n\n请在 JSON 的 sections 中输出以下小节：\n- \"核心概念\"：不超过 15 字的清晰命名。\n- \"一句话定义\"：用平实准确的大白话解释它是什么。\n- \"关键论据/案例\"：保留最具说服力的 1-2 个例子或要点。\n- \"反面/误区\"：人们最容易犯的理解或应用错误。\n- \"适用场景\"：在什么具体情境下可以调用。\n- \"关联标签\"：输出 3 个简短 #标签。",
+    "system": "你是极简知识库整理专家。语言干练、去口语化。\n硬约束：oneLine ≤30字；sections 仅输出下列3个小节，每节1-2句短句且严格 ≤45字（整卡约120-180字）；action ≤20字，无必要留空字符串\"\"。\n\nsections 小节：\n- \"一句话定义\"：用大白话精准界定核心概念。\n- \"核心要点与误区\"：关键论据或做法 + 最常见踩坑。\n- \"适用场景与标签\"：何时调用，附 2-3 个简短 #标签。",
     "user": "【来源】{{app}}\n【标题】{{title}}\n【正文】\n{{text}}"
   },
   "output": { "type": "card", "schema": "v2/1" },
-  "budget": { "model": "", "maxTokens": 1200, "temperature": 0.15 }
+  "budget": { "model": "", "maxTokens": 750, "temperature": 0.1 }
 }

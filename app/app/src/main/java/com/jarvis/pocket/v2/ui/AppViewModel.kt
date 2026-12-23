@@ -12,6 +12,7 @@ import com.jarvis.pocket.v2.data.PipelineHost
 import com.jarvis.pocket.v2.data.RubricStore
 import com.jarvis.pocket.v2.data.SettingsStore
 import com.jarvis.pocket.v2.data.SkillStore
+import com.jarvis.pocket.v2.domain.importer.ConfigExportMode
 import com.jarvis.pocket.v2.domain.model.AnalysisRecord
 import com.jarvis.pocket.v2.domain.model.AnalyzeResult
 import com.jarvis.pocket.v2.domain.model.ArchiveItem
@@ -22,6 +23,7 @@ import com.jarvis.pocket.v2.domain.model.NoteSyncConfig
 import com.jarvis.pocket.v2.domain.model.OrbAppearance
 import com.jarvis.pocket.v2.domain.model.RadarRow
 import com.jarvis.pocket.v2.domain.model.ReadWhitelistDefaults
+import com.jarvis.pocket.v2.domain.model.ScrollDepthPreset
 import com.jarvis.pocket.v2.domain.model.Skill
 import com.jarvis.pocket.v2.domain.model.UnifiedProviderConfig
 import com.jarvis.pocket.v2.domain.model.VideoParseConfig
@@ -48,7 +50,8 @@ data class CardDetailState(
     val item: ArchiveItem? = null,
     val analyses: List<AnalysisRecord> = emptyList(),
     val loading: Boolean = false,
-    val formattingAi: Boolean = false
+    val formattingAi: Boolean = false,
+    val expandingDeepId: Long? = null
 )
 
 data class AppUiState(
@@ -60,6 +63,7 @@ data class AppUiState(
     val unifiedProvider: UnifiedProviderConfig = UnifiedProviderConfig(),
     val effectiveMainReady: Boolean = false,
     val autoCleanImages: Boolean = true,
+    val scrollDepth: ScrollDepthPreset = ScrollDepthPreset.STANDARD,
     val visionConfig: VisionConfig = VisionConfig(),
     val videoConfig: VideoParseConfig = VideoParseConfig(),
     val scoringState: ScoringPluginState = ScoringPluginState(),
@@ -134,6 +138,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val unified = SettingsStore.unifiedProvider(ctx)
             val effectiveMainReady = SettingsStore.effectivePreset(ctx).isReady
             val autoClean = SettingsStore.isAutoCleanImages(ctx)
+            val scrollDepth = SettingsStore.scrollDepth(ctx)
             val vision = SettingsStore.visionConfig(ctx)
             val video = SettingsStore.videoConfig(ctx)
             val scoringState = RubricStore.pluginState(ctx)
@@ -152,6 +157,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 unifiedProvider = unified,
                 effectiveMainReady = effectiveMainReady,
                 autoCleanImages = autoClean,
+                scrollDepth = scrollDepth,
                 visionConfig = vision,
                 videoConfig = video,
                 scoringState = scoringState,
@@ -312,6 +318,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun expandDeepAnalysis(itemId: Long, analysisId: Long, skillId: String, onDone: ((Boolean) -> Unit)? = null) {
+        if (_card.value.expandingDeepId == analysisId) return
+        _card.value = _card.value.copy(expandingDeepId = analysisId)
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = PipelineHost.create(ctx).expandDeepAnalysis(itemId, analysisId, skillId)
+            val list = db.analysesFor(itemId)
+            _card.value = _card.value.copy(analyses = list, expandingDeepId = null)
+            if (res.isFailure) showToast(res.exceptionOrNull()?.message ?: "展开深度全貌失败")
+            withContext(Dispatchers.Main) { onDone?.invoke(res.isSuccess) }
+        }
+    }
+
     fun toggleFav(itemId: Long, fav: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             db.setFav(itemId, fav)
@@ -460,6 +478,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         showToast("已保存统一模型服务")
     }
     fun setAutoCleanImages(enabled: Boolean) = SettingsStore.setAutoCleanImages(ctx, enabled)
+    fun setScrollDepth(preset: ScrollDepthPreset) {
+        SettingsStore.setScrollDepth(ctx, preset)
+        showToast("已设为「${preset.label}」滚屏深度")
+    }
     fun saveVideoConfig(cfg: VideoParseConfig) {
         SettingsStore.saveVideoConfig(ctx, cfg)
         showToast("已保存视频解析配置")
@@ -582,9 +604,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportConfigTo(uri: Uri, includeSecrets: Boolean) {
+    fun importConfigJsonText(raw: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val json = PipelineHost.exportV2ConfigJson(ctx, includeSecrets)
+            val res = PipelineHost.importV1Json(ctx, raw)
+            if (res.isSuccess) showToast("导入成功：${res.getOrThrow()}")
+            else showToast(res.exceptionOrNull()?.message ?: "导入失败")
+        }
+    }
+
+    fun exportConfigTo(uri: Uri, includeSecrets: Boolean) {
+        exportConfigTo(
+            uri = uri,
+            mode = if (includeSecrets) ConfigExportMode.FULL_BACKUP else ConfigExportMode.CLEAN_TEMPLATE
+        )
+    }
+
+    fun exportConfigTo(uri: Uri, mode: ConfigExportMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = PipelineHost.exportV2ConfigJson(ctx, mode)
             val ok = runCatching {
                 ctx.contentResolver.openOutputStream(uri, "wt")?.use {
                     it.write(json.toByteArray(Charsets.UTF_8))
@@ -592,6 +629,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } != null
             }.getOrDefault(false)
             showToast(if (ok) "配置已导出" else "导出失败")
+        }
+    }
+
+    fun shareConfigJson(mode: ConfigExportMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = PipelineHost.exportV2ConfigJson(ctx, mode)
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.CHINA).format(java.util.Date())
+            val fileName = when (mode) {
+                ConfigExportMode.SHARE_WITH_API -> "prism-share-ready-$stamp.json"
+                ConfigExportMode.CLEAN_TEMPLATE -> "prism-template-$stamp.json"
+                ConfigExportMode.FULL_BACKUP -> "prism-backup-full-$stamp.json"
+            }
+            val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+            val out = java.io.File(dir, fileName)
+            val ok = runCatching {
+                out.writeText(json, Charsets.UTF_8)
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    ctx,
+                    "${ctx.packageName}.fileprovider",
+                    out
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, "分享棱镜配置包").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(chooser)
+            }.isSuccess
+            if (!ok) showToast("拉起分享失败，请改用保存到本地")
         }
     }
 

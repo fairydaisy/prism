@@ -358,9 +358,11 @@ class FloatingOrbService : Service() {
             val captured = runCatching {
                 ReadAccessibilityService.captureCurrentPage(
                     onProgress = { step, total ->
-                        val label = when (pkg) {
-                            "com.xingin.xhs" -> "巡航 $step/$total · 点按停止"
-                            "com.zhihu.android" -> "读全文 $step/$total · 点按停止"
+                        val label = when {
+                            pkg == "com.xingin.xhs" -> "巡航 $step/$total · 点按停止"
+                            pkg == "com.zhihu.android" -> "读全文 $step/$total · 点按停止"
+                            ReadWhitelistDefaults.isBrowserApp(pkg) -> "读全文 $step/$total · 点按停止"
+                            ReadWhitelistDefaults.isEcommerceApp(pkg) -> "读商品 $step/$total · 点按停止"
                             else -> "连拍 $step/$total · 点按结束"
                         }
                         handler.post { setStatus(label) }

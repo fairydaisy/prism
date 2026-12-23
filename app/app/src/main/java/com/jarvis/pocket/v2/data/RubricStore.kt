@@ -33,14 +33,22 @@ object RubricStore {
 
     private fun ensureSeeded(ctx: Context) {
         val d = dir(ctx)
-        val marker = File(d, ".seeded_v2_1")
+        val marker = File(d, ".seeded_v2_6")
         if (marker.exists()) return
+        val builtInIds = LinkedHashSet<String>()
         for (r in RubricPresets.all()) {
-            val f = File(d, "${r.id}.rubric.json")
-            if (!f.exists()) {
-                f.writeText(RubricJson.toJson(r).toString(2), Charsets.UTF_8)
-            }
+            builtInIds.add(r.id)
+            // V2.6 刷新 7 套内置评分方案（取消红旗双重扣分 + 更新档位），绝不触碰用户自建 rubric_* 文件
+            File(d, "${r.id}.rubric.json").writeText(RubricJson.toJson(r).toString(2), Charsets.UTF_8)
         }
+        val allIds = (d.listFiles() ?: emptyArray())
+            .filter { it.name.endsWith(".rubric.json") }
+            .map { it.name.removeSuffix(".rubric.json") }
+        val enabledSet = LinkedHashSet(builtInIds)
+        val existingCustom = SettingsStore.enabledRubricIds(ctx, allIds)
+            .filter { it !in builtInIds }
+        enabledSet.addAll(existingCustom)
+        SettingsStore.setEnabledRubricIds(ctx, enabledSet)
         runCatching { marker.writeText("1") }
     }
 
